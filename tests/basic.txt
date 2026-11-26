@@ -1,0 +1,105 @@
+# Loom in the host simulator: fm1-base/tools/build.py loom-fm1 --host, then
+#   build/host/loom_host tests/basic.txt build/host
+wait 900
+shot boot.png
+# a key plays the synth
+wav keys.wav
+key 7 down 100
+wait 300
+expect voices 1
+shot osc.png
+key 7 up
+wait 600
+# play the demo pattern
+tap PLAY
+wait 50
+expect playing 1
+wait 2000
+shot playing.png
+expect pat 0
+# ALGO turns the cutoff
+turn ALGO 10
+wait 100
+expect cutoff >76
+tap FX
+wait 50
+expect page 4
+shot filter.png
+tap PLAY
+wait 600
+expect playing 0
+wavstop
+# step mode: the synth track, add step 2 (white key 1), then tap it off
+tap SEQ
+wait 30
+key 2 down
+wait 50
+expect s0_1 60
+key 2 up
+wait 50
+expect s0_1 60
+key 2 down
+wait 30
+key 2 up
+wait 30
+expect s0_1 0
+# hold step 3 and turn K2 on OSC A: a lock on POS
+tap HOME
+wait 30
+expect page 0
+key 4 down
+wait 30
+turn K2 5
+wait 30
+key 4 up
+wait 30
+expect l0_2 2
+expect s0_2 48
+shot steps.png
+# pick the kick with the second black key, and toggle step 1
+key 3 down
+wait 20
+key 3 up
+wait 20
+expect track 1
+expect page 8
+expect s1_0 60
+key 0 down
+wait 20
+key 0 up
+wait 20
+expect s1_0 0
+tap SEQ
+# mute the hat: SEL held with white key 4 (key 6)
+press SEL
+key 6 down
+wait 20
+key 6 up
+release SEL
+wait 20
+expect mute 8
+expect track 1
+# SEL tapped: the next track
+tap SEL
+wait 20
+expect track 2
+# song mode: A A B B
+tap GLO
+wait 30
+expect page 10
+wav song.wav
+tap PLAY
+wait 6000
+expect pat 1
+expect slot 1
+shot song.png
+tap PLAY
+wait 400
+wavstop
+tap SAVE
+wait 50
+expect dirty 0
+reboot
+wait 900
+expect s1_0 0
+expect mute 8

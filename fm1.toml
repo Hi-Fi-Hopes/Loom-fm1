@@ -1,0 +1,14 @@
+# Loom's build settings (fm1-base tools/build.py)
+name = "LOOM"
+id_prefix = "FM-1_47"          # package identity [guess: any prefix not used by another firmware]
+usb_manufacturer = "loom"
+usb_product = "LOOM FM-1"
+o2 = ["dsp.c"]                 # the engine at -O2
+words = "words.tsv"
+tagline = "a wavetable groovebox"
+repo = "https://github.com/Hi-Fi-Hopes/loom-fm1"
+licence = "MPL-2.0"
+credits = "Built on fm1-base by Charles Vestal and felucca-bsp by Leo Kuroshita."
+author = "Dan"
+description = "A groovebox with Serum-style wavetable voices: two warpable wavetable oscillators, sub, noise, a multi-mode filter, envelopes and an LFO, four synth drums, 16-step patterns with parameter locks, and patterns chained into a song."
+tags = ["synth", "groovebox", "sequencer"]
