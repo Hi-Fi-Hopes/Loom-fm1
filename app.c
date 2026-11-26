@@ -8,7 +8,8 @@
  *              track. Hold a step and turn: SELECT its note, ALGO / K1..K4 lock that parameter on that step
  *   SEL        next track; held with black keys 1..5: that track; held with white keys 1..5: mute or unmute
  *   PLAY, REC  start / stop; record what is played into the pattern while playing
- *   SELECT     page; EDIT also steps through the pages; HOME the oscillators, FX the filter, ENV the envelopes, LFO
+ *   SELECT     page; HOME the oscillators, FX the filter, ENV the envelopes, LFO
+ *   EDIT       the visuals: ambient, scope, spectrum, then off again (a page button leaves them)
  *   ALGO       filter cutoff, always
  *   PRESET     the pattern (queued to the end of the bar while playing)
  *   GLO        song mode: the song's chain of patterns plays instead of one pattern
@@ -48,9 +49,12 @@ static const char *const TRK_SHORT[NTRK] = {"SYN", "KIK", "SNR", "HAT", "PRC"};
 
 /* the pages: four parameters each on K1..K4 (-1: a page of its own, below) */
 enum { PG_OSC_A, PG_OSC_B, PG_MIX, PG_EXTRA, PG_FILTER, PG_AENV, PG_FENV, PG_LFO, PG_DRUM, PG_PATTERN, PG_SONG, NPAGE };
+/* the visuals, over the pages (EDIT steps through them, and back to none) */
+enum { VIS_OFF, VIS_AMBIENT, VIS_SCOPE, VIS_SPECTRUM, NVIS };
+static const char *const VIS_NAME[NVIS] = {"OFF", "AMBIENT", "SCOPE", "SPECTRUM"};
 static const char *const PG_NAME[NPAGE] = {"OSC A", "OSC B", "MIX", "SUB NOISE", "FILTER", "AMP ENV", "FILTER ENV",
                                            "LFO", "DRUM", "PATTERN", "SONG"};
-static const int8_t PG_P[NPAGE - 3][4] = {
+static const int8_t PG_P[PG_DRUM][4] = {
     {P_A_WAVE, P_A_POS, P_A_WARP, P_A_AMT}, {P_B_WAVE, P_B_POS, P_B_WARP, P_B_AMT},
     {P_A_LVL, P_B_LVL, P_B_SEMI, P_B_FINE}, {P_SUB, P_NOISE, P_DRIVE, P_GLIDE},
     {P_F_TYPE, P_CUTOFF, P_RES, P_F_ENV}, {P_AA, P_AD, P_AS, P_AR}, {P_FA, P_FD, P_FS, P_FR},
@@ -185,7 +189,12 @@ static struct {
     uint8_t redraw;                      /* bits: 1 header, 2 view, 4 params, 8 steps */
     uint8_t last_step, last_pat, last_play;
     uint32_t view_at;
+    uint8_t visual;                      /* VIS_*: shown instead of the page's picture */
+    int pop_p;                           /* the parameter turned last, for the pop-up (-1 none) */
+    uint32_t pop_at;
 } ui;
+
+static uint8_t amb_fresh = 1;            /* the ambient screen just switched on (its trails start clean) */
 
 static void sound_defaults(void)
 {
@@ -309,6 +318,7 @@ void app_init(void)
     ui.held_step = -1;
     ui.last_note = 60;
     ui.touched = -1;
+    ui.pop_p = -1;
 }
 
 void app_say(const char *a, const char *b)
@@ -341,6 +351,7 @@ static int page_param(int k)             /* K1..K4 on this page: a parameter, or
         return PG_P[ui.page][k];
     if (ui.page == PG_DRUM)
         return P_D0_TUNE + 4 * (ui.track > 0 ? ui.track - 1 : 0) + k;
+
     return -1;
 }
 
@@ -366,9 +377,11 @@ static void lock_turn(int p, int e)      /* the held step: a lock on p, turned b
     s->lval[slot] = (int8_t)v;
     ui.held_turned = 1;
     ui.dirty = 1;
+    ui.pop_p = p;
+    ui.pop_at = plat_ms();
     param_text(p, v, t);
     app_say("LOCK", t);
-    ui.redraw |= 8;
+    ui.redraw |= 10;
 }
 
 static void param_turn(int p, int e)
@@ -378,6 +391,8 @@ static void param_turn(int p, int e)
         return;
     loom_p[p] = (int8_t)v;
     ui.dirty = 1;
+    ui.pop_p = p;
+    ui.pop_at = plat_ms();
     if (p < NSYN)
         ui.preset_edited = 1;
     ui.redraw |= 7;
@@ -466,6 +481,7 @@ static void set_page(int pg)
 {
     ui.page = (pg % NPAGE + NPAGE) % NPAGE;
     ui.touched = -1;
+    ui.visual = VIS_OFF;                 /* (going to a page: to edit it) */
     app_say("PAGE", PG_NAME[ui.page]);
     ui.redraw |= 15;
 }
@@ -473,7 +489,7 @@ static void set_page(int pg)
 static void set_track(int t)
 {
     ui.track = (t % NTRK + NTRK) % NTRK;
-    if (ui.track > 0 && ui.page < PG_DRUM)
+    if (ui.track > 0 && ui.page <= PG_LFO)
         ui.page = PG_DRUM;               /* a drum: its page */
     else if (ui.track == 0 && ui.page == PG_DRUM)
         ui.page = PG_OSC_A;
@@ -624,7 +640,12 @@ static void button(int b)
             step_release(ui.held_step);
         app_say("STEP MODE", ui.step_mode ? "ON" : "OFF");
         break;
-    case B_EDIT: set_page(ui.page + 1); break;
+    case B_EDIT:                         /* the visuals: ambient, scope, spectrum, none */
+        ui.visual = (uint8_t)((ui.visual + 1u) % NVIS);
+        amb_fresh = 1;
+        app_say("VISUAL", VIS_NAME[ui.visual]);
+        lcd_fill(0, 0, 240, 240, C_BLACK);
+        break;
     case B_HOME: set_page(ui.page == PG_OSC_A ? PG_OSC_B : PG_OSC_A); break;
     case B_FX: set_page(PG_FILTER); break;
     case B_ENV: set_page(ui.page == PG_AENV ? PG_FENV : PG_AENV); break;
@@ -847,6 +868,21 @@ static void draw_wavetable(int osc)      /* Serum's oscillator view: the frames 
         eng_frame(t, (float)f / 7.0f, WARP_OFF, 0.0f, y, 48);
         plot(y, 48, 20 + f * 8, 26 + (7 - f) * 6, 140, 36, C_LINE);
     }
+    {                                    /* where it was a moment ago: fading ghosts */
+        static float hist[2][3];
+        int g;
+        for (g = 2; g >= 0; g--) {
+            float hp = hist[osc][g];
+            if (fm_fabsf(hp - pos) > 0.01f) {
+                eng_frame(t, hp, wm, amt, y, 48);
+                plot(y, 48, 20 + (int32_t)(hp * 56.0f), 26 + (int32_t)((1.0f - hp) * 42.0f), 140, 36,
+                     g == 0 ? C_AMB : C_DIM);
+            }
+        }
+        hist[osc][2] = hist[osc][1];
+        hist[osc][1] = hist[osc][0];
+        hist[osc][0] = pos;
+    }
     eng_frame(t, pos, wm, amt, y, 64);
     {
         int32_t fx = 20 + (int32_t)(pos * 7.0f * 8.0f), fy = 26 + (int32_t)((1.0f - pos) * 7.0f * 6.0f);
@@ -963,10 +999,286 @@ static void draw_song(void)
     }
 }
 
-static void draw_view(void)
+/* ------------------------------------------------------------ live visuals --- */
+static int page_of(int p)                /* the page a parameter lives on (its picture for the pop-up) */
 {
-    cv_begin(240, 106, C_BLACK);
-    switch (ui.page) {
+    int pg, k;
+    if (p >= P_D0_TUNE)
+        return PG_DRUM;
+    for (pg = 0; pg < PG_DRUM; pg++)
+        for (k = 0; k < 4; k++)
+            if (PG_P[pg][k] == p)
+                return pg;
+    return -1;
+}
+
+static int pop_on(void) { return ui.pop_p >= 0 && plat_ms() - ui.pop_at < 900u; }
+
+static void draw_popup(int32_t y)        /* the value just turned, big, in a box */
+{
+    char t[16];
+    int32_t w, x;
+    param_text(ui.pop_p, loom_p[ui.pop_p], t);
+    w = text_w(&FONT_L, t);
+    if (text_w(&FONT_S, PI[ui.pop_p].name) > w)
+        w = text_w(&FONT_S, PI[ui.pop_p].name);
+    w += 24;
+    x = (240 - w) / 2;
+    cv_rect(x - 2, y - 2, w + 4, 62, C_HI);
+    cv_rect(x, y, w, 58, C_BLACK);
+    cv_text(x + 12, y + 4, &FONT_S, PI[ui.pop_p].name, C_GRAY);
+    cv_text(x + 12, y + 20, &FONT_L, t, C_WHITE);
+}
+
+/* the output, mono, newest last: n samples ending d samples before the newest */
+static float scope_at(uint32_t i) { return ((float)loom_scope_l[i & (SCOPE_N - 1u)] + (float)loom_scope_r[i & (SCOPE_N - 1u)]) * (0.5f / 32767.0f); }
+
+static void draw_scope(void)             /* an oscilloscope, held still on a rising zero crossing */
+{
+    uint32_t w = loom_scope_w, start = w - 720u, i;
+    int32_t px = 0, py = 0, x;
+    float peak = 0.02f, g;
+    for (i = w - 1000u; i != w - 720u; i++)           /* the trigger: the last upward crossing with 16 ms after it */
+        if (scope_at(i - 1u) < 0.0f && scope_at(i) >= 0.0f)
+            start = i;
+    for (i = 0; i < 720u; i++)
+        peak = fm_maxf(peak, fm_fabsf(scope_at(start + i)));
+    g = 44.0f / fm_maxf(peak, 0.25f);                  /* (quiet sounds a little bigger, loud ones not clipped) */
+    cv_rect(0, 53, 240, 1, C_LINE);
+    for (x = 0; x < 240; x += 30)
+        cv_rect(x, 8, 1, 90, C_LINE);
+    for (x = 0; x < 240; x++) {
+        int32_t y = 53 - (int32_t)(scope_at(start + 3u * (uint32_t)x) * g);
+        if (x)
+            cv_line(px, py, x, y, C_HI);
+        px = x;
+        py = y;
+    }
+    cv_text(6, 2, &FONT_XS, "SCOPE", C_GRAY);
+}
+
+/* the spectrum: a 512-point FFT of the output, in 20 bars from 60 Hz to 16 kHz */
+#define FFT_N 512
+static float fft_re[FFT_N], fft_im[FFT_N], fft_cos[FFT_N / 2], fft_sin[FFT_N / 2];
+static float bar_h[20], bar_peak[20];
+static void fft(void)
+{
+    uint32_t i, j, len, k;
+    static int ready;
+    if (!ready) {
+        for (i = 0; i < FFT_N / 2; i++) {
+            fft_cos[i] = fm_cosf(6.2831853f * (float)i / FFT_N);
+            fft_sin[i] = -fm_sinf(6.2831853f * (float)i / FFT_N);
+        }
+        ready = 1;
+    }
+    for (i = 1, j = 0; i < FFT_N; i++) {               /* bit reversal */
+        uint32_t bit = FFT_N >> 1;
+        for (; j & bit; bit >>= 1)
+            j ^= bit;
+        j ^= bit;
+        if (i < j) {
+            float t = fft_re[i];
+            fft_re[i] = fft_re[j];
+            fft_re[j] = t;
+            t = fft_im[i];
+            fft_im[i] = fft_im[j];
+            fft_im[j] = t;
+        }
+    }
+    for (len = 2; len <= FFT_N; len <<= 1)
+        for (i = 0; i < FFT_N; i += len)
+            for (k = 0; k < len / 2; k++) {
+                uint32_t a = i + k, b = a + len / 2, t = k * (FFT_N / len);
+                float wr = fft_cos[t], wi = fft_sin[t];
+                float xr = fft_re[b] * wr - fft_im[b] * wi, xi = fft_re[b] * wi + fft_im[b] * wr;
+                fft_re[b] = fft_re[a] - xr;
+                fft_im[b] = fft_im[a] - xi;
+                fft_re[a] += xr;
+                fft_im[a] += xi;
+            }
+}
+
+static void draw_spectrum(void)
+{
+    uint32_t w = loom_scope_w, i;
+    int b;
+    for (i = 0; i < FFT_N; i++) {                      /* the newest 512, through a Hann window */
+        float hann = 0.5f - 0.5f * fm_cosf(6.2831853f * (float)i / (FFT_N - 1));
+        fft_re[i] = scope_at(w - FFT_N + i) * hann;
+        fft_im[i] = 0.0f;
+    }
+    fft();
+    for (b = 0; b < 20; b++) {
+        float f0 = 60.0f * fm_exp2f((float)b * 0.4f), f1 = f0 * 1.32f, m = 0.0f, db, h;
+        uint32_t k0 = (uint32_t)(f0 * FFT_N / LOOM_SR), k1 = (uint32_t)(f1 * FFT_N / LOOM_SR), k;
+        if (k1 <= k0)
+            k1 = k0 + 1u;
+        for (k = k0; k < k1 && k < FFT_N / 2; k++)
+            m = fm_maxf(m, fft_re[k] * fft_re[k] + fft_im[k] * fft_im[k]);
+        db = 10.0f * fm_log2f(m + 1e-12f) * 0.30103f - 42.0f;   /* (0 dB: a full-scale sine, through the window) */
+        h = fm_clampf((db + 60.0f) * 1.5f, 0.0f, 90.0f);
+        bar_h[b] = h > bar_h[b] ? h : fm_maxf(h, bar_h[b] - 6.0f);   /* up at once, down slowly */
+        bar_peak[b] = bar_h[b] > bar_peak[b] ? bar_h[b] : bar_peak[b] - 1.0f;
+    }
+    for (b = 0; b < 20; b++) {
+        int32_t x = 3 + b * 12, h = (int32_t)bar_h[b], pk = (int32_t)bar_peak[b];
+        cv_rect(x, 100 - h, 10, h, b < 4 ? C_AMB : C_HI);
+        if (pk > 1)
+            cv_rect(x, 100 - pk - 2, 10, 2, C_WHITE);
+    }
+    cv_text(6, 2, &FONT_XS, "SPECTRUM", C_GRAY);
+}
+
+/* the ambient screen, the whole 240 x 240 in two bands of 120: the sound drawn against itself a moment earlier (a
+ * phase portrait, with trails), rings on the kick and snare, flashes on the hats and perc, the song along the foot */
+#define AMB_PTS 160
+static int16_t amb_x[4][AMB_PTS], amb_y[4][AMB_PTS];   /* this frame and the three before */
+static int32_t amb_ring[2];                              /* the kick's and the snare's rings (0: none) */
+static uint8_t flash[2];                               /* the hat's and perc's flashes, frames left */
+static float amb_gain = 300.0f;
+
+static void amb_step(void)               /* once a frame: the new trace, the rings and flashes moved on */
+{
+    static uint32_t seen[NTRK];
+    uint32_t w = loom_scope_w, i;
+    int f, t;
+    float peak = 0.01f;
+    for (f = 3; f > 0; f--)
+        for (i = 0; i < AMB_PTS; i++) {
+            amb_x[f][i] = amb_x[f - 1][i];
+            amb_y[f][i] = amb_y[f - 1][i];
+        }
+    for (i = 0; i < AMB_PTS * 2u + 88u; i++)
+        peak = fm_maxf(peak, fm_fabsf(scope_at(w - i)));
+    {                                    /* the size: down at once, up slowly */
+        float want = 80.0f / fm_maxf(peak, 0.08f);
+        amb_gain = want < amb_gain ? want : amb_gain + (want - amb_gain) * 0.1f;
+    }
+    for (i = 0; i < AMB_PTS; i++) {     /* x: the sound; y: 2 ms before; every second sample */
+        uint32_t at = w - AMB_PTS * 2u + i * 2u;
+        amb_x[0][i] = (int16_t)clamp((int32_t)(120.0f + scope_at(at) * amb_gain), 6, 234);
+        amb_y[0][i] = (int16_t)clamp((int32_t)(116.0f - scope_at(at - 88u) * amb_gain), 20, 212);
+    }
+    if (amb_fresh) {                     /* just switched on: no trails from nothing */
+        amb_fresh = 0;
+        for (f = 1; f < 4; f++)
+            for (i = 0; i < AMB_PTS; i++) {
+                amb_x[f][i] = amb_x[0][i];
+                amb_y[f][i] = amb_y[0][i];
+            }
+    }
+    for (t = 1; t < NTRK; t++)
+        if (loom_tr.trig_flash[t] != seen[t]) {
+            seen[t] = loom_tr.trig_flash[t];
+            if (t <= 2)
+                amb_ring[t - 1] = 6;
+            else
+                flash[t - 3] = 4;
+        }
+    for (t = 0; t < 2; t++) {
+        if (amb_ring[t])
+            amb_ring[t] = amb_ring[t] > 180 ? 0 : amb_ring[t] + 9 + amb_ring[t] / 8;
+        if (flash[t])
+            flash[t]--;
+    }
+}
+
+static void circle(int32_t cx, int32_t cy, int32_t r, uint16_t c)   /* (the midpoint way, two pixels thick) */
+{
+    int32_t x = r, y = 0, e = 1 - r;
+    while (x >= y) {
+        static const int8_t S[8][2] = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+        int q;
+        for (q = 0; q < 4; q++) {
+            cv_rect(cx + S[q][0] * x, cy + S[q][1] * y, 2, 2, c);
+            cv_rect(cx + S[q][0] * y, cy + S[q][1] * x, 2, 2, c);
+        }
+        y++;
+        if (e < 0)
+            e += 2 * y + 1;
+        else {
+            x--;
+            e += 2 * (y - x) + 1;
+        }
+    }
+}
+
+static void song_map(int32_t y, int32_t h)   /* the song's slots, the one playing lit, filled as far as it has got */
+{
+    int s, n = loom_song.song_len ? loom_song.song_len : 1;
+    int32_t bw = 236 / n;
+    for (s = 0; s < n; s++) {
+        int32_t x = 2 + s * bw;
+        const slot_t *sl = &loom_song.slot[s];
+        int now = loom_tr.song_mode && loom_tr.playing && s == loom_tr.slot;
+        cv_rect(x, y, bw - 2, h, now ? C_DIM : C_LINE);
+        if (now) {                                     /* how far through its repeats */
+            uint32_t len = loom_pat[sl->pat % NPATS].len ? loom_pat[sl->pat % NPATS].len : NSTEPS;
+            uint32_t done = loom_tr.rep * len + loom_tr.step + 1u, all = (sl->rep ? sl->rep : 1u) * len;
+            cv_rect(x, y, (bw - 2) * (int32_t)done / (int32_t)all, h, C_HI);
+        }
+        if (bw >= 22 && h >= 14) {
+            char t[6] = "P";
+            int_text(sl->pat + 1, t + 1);
+            cv_text(x + 3, y + (h - 14) / 2, &FONT_XS, t, now ? C_BLACK : C_GRAY);
+        }
+    }
+}
+
+static void draw_ambient_band(int32_t y0)    /* rows y0 .. y0+119 of the ambient screen */
+{
+    uint16_t col[4];
+    int f, t;
+    uint32_t i;
+    col[0] = C_WHITE;
+    col[1] = C_HI;
+    col[2] = C_AMB;
+    col[3] = C_DIM;
+    cv_begin(240, 120, C_BLACK);
+    if (flash[0]) {                                    /* the hat: the corners */
+        cv_rect(0, 0 - y0, 18, 3, C_WHITE), cv_rect(222, 0 - y0, 18, 3, C_WHITE);
+        cv_rect(0, 237 - y0, 18, 3, C_WHITE), cv_rect(222, 237 - y0, 18, 3, C_WHITE);
+    }
+    if (flash[1]) {                                    /* the perc: the sides */
+        cv_rect(0, 60 - y0, 3, 120, C_AMB);
+        cv_rect(237, 60 - y0, 3, 120, C_AMB);
+    }
+    for (t = 0; t < 2; t++)                            /* the kick's ring and the snare's */
+        if (amb_ring[t])
+            circle(120, 116 - y0, amb_ring[t], amb_ring[t] < 60 ? (t ? C_AMB : C_HI) : C_DIM);
+    for (f = 3; f >= 0; f--)                           /* the trace, oldest first */
+        for (i = 1; i < AMB_PTS; i++)
+            cv_line(amb_x[f][i - 1], amb_y[f][i - 1] - y0, amb_x[f][i], amb_y[f][i] - y0, col[f]);
+    if (y0 == 0) {                                     /* the top: where we are, and messages */
+        char t2[24];
+        t2[0] = 0;
+        if (plat_ms() < ui.msg_until) {
+            int32_t x = cv_text(8, 4, &FONT_B, ui.msg[0], C_WHITE);
+            cv_text(x + 8, 4, &FONT_B, ui.msg[1], C_HI);
+        } else {
+            text_cat(t2, "P");
+            int_text(loom_tr.pat + 1, t2 + 1);
+            cv_text(8, 4, &FONT_XS, t2, C_DIM);
+            cv_text(36, 4, &FONT_XS, presets.slot[ui.preset].name, C_DIM);
+        }
+        if (pop_on())
+            draw_popup(30);
+    } else {                                           /* the foot: the steps, and the song while it plays */
+        int s;
+        for (s = 0; s < NSTEPS; s++)
+            cv_rect(8 + s * 14, 232 - y0, 10, 3, loom_tr.playing && s == loom_tr.step ? C_WHITE
+                                                   : s < cur_pat()->len ? C_LINE : C_BLACK);
+        if (loom_tr.song_mode)
+            song_map(220 - y0, 8);
+    }
+}
+
+static void draw_page_picture(int pg)
+{
+    int keep = ui.page;
+    ui.page = pg;                        /* (the page's own drawing reads ui.page) */
+    switch (pg) {
     case PG_OSC_A: draw_wavetable(0); break;
     case PG_OSC_B: draw_wavetable(1); break;
     case PG_FILTER: draw_filter(); break;
@@ -977,6 +1289,30 @@ static void draw_view(void)
     case PG_SONG: draw_song(); break;
     default: draw_bars(); break;
     }
+    ui.page = keep;
+}
+
+static void draw_view(void)
+{
+    if (ui.visual == VIS_AMBIENT) {
+        amb_step();
+        draw_ambient_band(0);
+        cv_blit(0, 0);
+        draw_ambient_band(120);
+        cv_blit(0, 120);
+        return;
+    }
+    cv_begin(240, 106, C_BLACK);
+    if (ui.visual == VIS_SCOPE)
+        draw_scope();
+    else if (ui.visual == VIS_SPECTRUM)
+        draw_spectrum();
+    else if (pop_on() && page_of(ui.pop_p) >= 0 && page_of(ui.pop_p) != ui.page)
+        draw_page_picture(page_of(ui.pop_p));   /* a value off this page (ALGO's cutoff): its picture a moment */
+    else
+        draw_page_picture(ui.page);
+    if (ui.visual != VIS_OFF && pop_on())
+        draw_popup(24);
     cv_blit(0, 26);
 }
 
@@ -1023,6 +1359,9 @@ static void draw_steps(void)
     int s, t;
     char n[8];
     cv_begin(240, 62, C_BLACK);
+    if (loom_tr.song_mode && loom_tr.playing)   /* the song playing: its map over the track tabs */
+        song_map(2, 16);
+    else
     for (t = 0; t < NTRK; t++) {         /* the tracks: the one picked lit, the muted dark */
         int32_t x = 2 + t * 48;
         int muted = loom_song.mute >> t & 1u;
@@ -1085,9 +1424,20 @@ void app_frame(void)
         ui.redraw |= 8 | (loom_tr.pat != ui.last_pat ? 1 : 0);
         ui.redraw |= 1;
     }
-    if ((ui.page <= PG_OSC_B || ui.page == PG_LFO) && (loom_tr.playing || eng_voices()) && now - ui.view_at >= 50u)
-        ui.redraw |= 2;                  /* the moving parts, 20 times a second */
+    {                                    /* the moving parts: the visuals 30 times a second, the pages' pictures 20 */
+        static uint8_t was_pop;
+        int busy = loom_tr.playing || eng_voices();
+        uint32_t every = ui.visual ? (busy || ui.visual == VIS_AMBIENT ? 33u : 200u) : 50u;
+        if ((ui.visual || ((ui.page <= PG_OSC_B || ui.page == PG_LFO) && busy)) && now - ui.view_at >= every)
+            ui.redraw |= 2;
+        if (pop_on() != was_pop) {       /* the pop-up comes and goes */
+            was_pop = (uint8_t)pop_on();
+            ui.redraw |= 2;
+        }
+    }
     (void)flash_seen;
+    if (ui.visual == VIS_AMBIENT)        /* the whole screen is the ambient's */
+        ui.redraw &= 2;
     if (ui.redraw & 1)
         draw_header();
     if (ui.redraw & 2) {
@@ -1125,6 +1475,8 @@ int app_expect(const char *what, int *got)
         *got = loom_song.mute;
     else if (!strcmp(what, "dirty"))
         *got = ui.dirty;
+    else if (!strcmp(what, "visual"))
+        *got = ui.visual;
     else if (!strcmp(what, "preset"))
         *got = ui.preset;
     else if (!strcmp(what, "a_wave"))

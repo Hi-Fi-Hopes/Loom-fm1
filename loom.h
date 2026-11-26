@@ -78,6 +78,12 @@ typedef struct {
 } transport_t;
 extern transport_t loom_tr;
 
+/* the output, for the screen: the last SCOPE_N samples of each channel (-32767..32767, before MASTER), and the
+ * index the engine writes next */
+#define SCOPE_N 1024u
+extern int16_t loom_scope_l[SCOPE_N], loom_scope_r[SCOPE_N];
+extern volatile uint32_t loom_scope_w;
+
 void eng_init(void);
 void eng_render(int32_t *lr, uint32_t n, float gain);
 void eng_note_on(int note, int vel);    /* the synth track, from the UI (queued to the audio interrupt) */

@@ -1,0 +1,57 @@
+# Loom's visuals: EDIT steps through ambient, scope, spectrum and off; screenshots of each while the demo plays
+wait 900
+master 3000
+tap GLO
+wait 30
+tap PLAY
+wait 1500
+shot songmap.png
+tap HOME
+wait 30
+tap EDIT
+wait 30
+expect visual 1
+wait 1200
+shot ambient.png
+turn K3 4
+wait 100
+shot ambient_pop.png
+wait 1000
+tap EDIT
+wait 30
+expect visual 2
+wait 800
+shot scope.png
+tap EDIT
+wait 30
+expect visual 3
+wait 800
+shot spectrum.png
+turn ALGO 6
+wait 100
+shot spectrum_pop.png
+tap EDIT
+wait 30
+expect visual 0
+tap HOME
+wait 300
+shot morph.png
+turn ALGO 6
+wait 100
+shot page_pop.png
+# a page button leaves a visual
+tap EDIT
+wait 30
+expect visual 1
+tap FX
+wait 30
+expect visual 0
+expect page 4
+# the wavetable's ghosts: the LFO moving the position
+tap LFO
+wait 30
+turn K4 30
+wait 30
+tap HOME
+wait 1200
+shot morph2.png

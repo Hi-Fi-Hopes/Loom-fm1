@@ -9,6 +9,8 @@ int8_t loom_p[NPARAM];
 pattern_t loom_pat[NPATS];
 song_t loom_song;
 transport_t loom_tr;
+int16_t loom_scope_l[SCOPE_N], loom_scope_r[SCOPE_N];
+volatile uint32_t loom_scope_w;
 
 #define INV_SR (1.0f / LOOM_SR)
 #define SUB 16u                          /* samples per control sub-block: filters and LFO updated this often */
@@ -602,6 +604,12 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
             dc_r += (r - dc_r) * 0.0005f;
             l = fm_tanhf((l - dc_l) * 1.1f);
             r = fm_tanhf((r - dc_r) * 1.1f);
+            {                            /* the screen's copy */
+                uint32_t w = loom_scope_w;
+                loom_scope_l[w & (SCOPE_N - 1u)] = (int16_t)(l * 32767.0f);
+                loom_scope_r[w & (SCOPE_N - 1u)] = (int16_t)(r * 32767.0f);
+                loom_scope_w = w + 1u;
+            }
             lr[2 * i] = (int32_t)(l * gain);
             lr[2 * i + 1] = (int32_t)(r * gain);
             seq_sample();

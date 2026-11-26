@@ -16,6 +16,7 @@ or run on a real FM-1 yet. Don't flash it.
 - **Sequencer**: 8 patterns of up to 16 steps over 5 tracks, step entry and live recording, two parameter locks per
   step, swing, mutes, pattern copy, and a song of up to 16 slots (pattern and repeats).
 - **16 presets** for the synth: a factory set (basses, leads, pads, keys, plucks, FX) that you can save over.
+- **Live visuals** (EDIT to cycle, or leave them off): an ambient full-screen trace that reacts to the drums, an oscilloscope, spectrum bars, pop-ups of the value you turn, wavetable ghosts as the position moves, and a song map while the song plays.
 - A demo song on first start.
 
 Not yet: unison, the 8-slot mod matrix, the mod-assign button, effects, per-section mutes, and importing wavetables.
@@ -28,7 +29,8 @@ Not yet: unison, the 8-slot mod matrix, the mod-assign button, effects, per-sect
 | SEQ | Step mode: white keys are steps 1-16, black keys 1-5 pick the track. Hold a step: SELECT changes its note, the knobs lock values to it |
 | SEL | Next track. Hold SEL + black keys 1-5: jump to that track. Hold SEL + white keys 1-5: mute tracks |
 | PLAY / REC | Start and stop / record what's played while playing |
-| SELECT, EDIT | Page |
+| SELECT | Page |
+| EDIT | Visuals: ambient (full screen), oscilloscope, spectrum, then off. Any page button leaves them |
 | HOME, FX, ENV, LFO | Jump to the oscillators, filter, envelopes, LFO |
 | ALGO | Filter cutoff, always |
 | PRESET | Pattern (switches at the end of the bar while playing) |
