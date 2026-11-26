@@ -26,7 +26,7 @@ Not yet: unison, the 8-slot mod matrix, the mod-assign button, effects, per-sect
 | --- | --- |
 | Keys | Play the synth; with a drum track picked, the first four white keys play the drums |
 | SEQ | Step mode: white keys are steps 1-16, black keys 1-5 pick the track. Hold a step: SELECT changes its note, the knobs lock values to it |
-| SEL | Next track. Hold SEL + white keys 1-5: mute tracks |
+| SEL | Next track. Hold SEL + black keys 1-5: jump to that track. Hold SEL + white keys 1-5: mute tracks |
 | PLAY / REC | Start and stop / record what's played while playing |
 | SELECT, EDIT | Page |
 | HOME, FX, ENV, LFO | Jump to the oscillators, filter, envelopes, LFO |

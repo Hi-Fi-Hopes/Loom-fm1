@@ -79,7 +79,31 @@ release SEL
 wait 20
 expect mute 8
 expect track 1
+# SEL held with the fourth black key: the hat track, then the third: the snare
+press SEL
+key 8 down
+wait 20
+key 8 up
+release SEL
+wait 20
+expect track 3
+expect mute 8
+press SEL
+key 5 down
+wait 20
+key 5 up
+release SEL
+wait 20
+expect track 2
 # SEL tapped: the next track
+tap SEL
+wait 20
+expect track 3
+tap SEL
+tap SEL
+tap SEL
+wait 20
+expect track 1
 tap SEL
 wait 20
 expect track 2

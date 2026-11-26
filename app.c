@@ -6,7 +6,7 @@
  *   keys       play the synth, or the drums on the first four white keys (a drum track picked)
  *   SEQ        step mode: the 16 white keys are the steps of the track picked, the first five black keys pick the
  *              track. Hold a step and turn: SELECT its note, ALGO / K1..K4 lock that parameter on that step
- *   SEL        next track; held with white keys 1..5: mute or unmute tracks
+ *   SEL        next track; held with black keys 1..5: that track; held with white keys 1..5: mute or unmute
  *   PLAY, REC  start / stop; record what is played into the pattern while playing
  *   SELECT     page; EDIT also steps through the pages; HOME the oscillators, FX the filter, ENV the envelopes, LFO
  *   ALGO       filter cutoff, always
@@ -564,6 +564,9 @@ static void key_down(uint32_t k, int vel)
             app_say(TRK_NAME[w], loom_song.mute >> w & 1u ? "MUTED" : "ON");
             ui.sel_used = 1;
             ui.dirty = 1;
+        } else if (b >= 0 && b < NTRK) {   /* and black keys 1..5 pick the track */
+            set_track(b);
+            ui.sel_used = 1;
         }
         return;
     }
