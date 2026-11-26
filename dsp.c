@@ -573,8 +573,8 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                 x->pha = wrap1(x->pha + inca);
                 x->phb = wrap1(x->phb + incb);
                 x->phs = wrap1(x->phs + incs);
-                sa = a_lvl > 0.0f ? wt_read(a_t, ma, pa, warp(x->pha, a_w, a_amt, x->outb)) : 0.0f;
-                sb = b_lvl > 0.0f ? wt_read(b_t, mb, pb, warp(x->phb, b_w, b_amt, x->outa)) : 0.0f;
+                sa = (a_lvl > 0.0f || b_w == WARP_FM) ? wt_read(a_t, ma, pa, warp(x->pha, a_w, a_amt, x->outb)) : 0.0f;
+                sb = (b_lvl > 0.0f || a_w == WARP_FM) ? wt_read(b_t, mb, pb, warp(x->phb, b_w, b_amt, x->outa)) : 0.0f;
                 x->outa = sa;
                 x->outb = sb;
                 s = sa * a_lvl + sb * b_lvl + sub_lvl * fm_sinf(6.2831853f * x->phs) + noise_lvl * noise();

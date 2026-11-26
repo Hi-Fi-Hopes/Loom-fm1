@@ -107,12 +107,63 @@ static void param_text(int p, int v, char *b)
     }
 }
 
+
+/* ------------------------------------------------------------ presets --- */
+/* 16 slots of the synth's sound (the first NSYN parameters: the drums stay with the song); the factory's fill them
+ * until a slot is saved over */
+#define NSYN P_D0_TUNE
+#define NPRESET 16
+#define PRESET_MAGIC 0x4C4D5031u         /* "LMP1" */
+typedef struct {
+    char name[10];
+    int8_t p[NSYN];
+} preset_t;
+typedef struct {
+    uint32_t magic;
+    preset_t slot[NPRESET];
+} presets_t;
+static presets_t presets;
+_Static_assert(sizeof(presets_t) <= PLAT_STORE_MAX, "the presets fit an object");
+
+/* A wave, pos, warp, amt | B wave, pos, warp, amt | A lvl, B lvl, B semi, B fine | sub, noise, drive, glide |
+ * filter type, cutoff, res, env | amp A D S R | filter A D S R | LFO rate, shape, dest, depth
+ * tables: 0 BASIC 1 PWM 2 VOCAL 3 DIGI 4 GROWL 5 GLASS; warps: 0 off 1 sync 2 bend 3 pwm 4 mirror 5 fm */
+static const preset_t FACTORY[NPRESET] = {
+    {"SAW BASS", {0, 90, 0, 0, 0, 90, 0, 0, 100, 60, -12, 8, 50, 0, 20, 0, FT_LP, 45, 50, 30, 0, 60, 70, 25, 0, 55, 0, 30, 40, LS_TRI, LD_POS_A, 0}},
+    {"GROWL", {4, 60, 2, 40, 4, 80, 0, 0, 100, 80, 0, 10, 40, 0, 60, 0, FT_LP, 70, 60, 10, 0, 70, 100, 25, 0, 60, 40, 30, 55, LS_SINE, LD_POS_AB, 70}},
+    {"REESE", {0, 90, 0, 0, 0, 90, 0, 0, 90, 90, 0, 25, 60, 0, 30, 0, FT_LP, 55, 30, 5, 5, 70, 110, 35, 0, 60, 60, 30, 20, LS_TRI, LD_CUTOFF, 30}},
+    {"SYNC LEAD", {0, 75, WARP_SYNC, 50, 1, 10, 0, 0, 100, 50, 12, 5, 0, 0, 20, 30, FT_LP, 85, 35, 15, 0, 60, 100, 40, 0, 50, 50, 30, 75, LS_SINE, LD_PITCH, 3}},
+    {"VOX PAD", {2, 30, 0, 0, 2, 70, WARP_MIRROR, 40, 90, 80, 0, 12, 20, 10, 0, 0, FT_LP, 90, 20, 0, 72, 80, 110, 95, 0, 70, 60, 80, 25, LS_TRI, LD_POS_AB, 80}},
+    {"GLASS KEY", {5, 40, 0, 0, 5, 80, WARP_FM, 30, 100, 50, 12, 0, 0, 0, 0, 0, FT_LP, 95, 20, 0, 0, 85, 30, 70, 0, 60, 40, 60, 40, LS_TRI, LD_POS_A, 0}},
+    {"PLUCK", {3, 50, 0, 0, 0, 60, 0, 0, 100, 40, 0, 6, 20, 0, 10, 0, FT_LP, 40, 55, 45, 0, 62, 0, 55, 0, 55, 0, 40, 40, LS_TRI, LD_POS_A, 0}},
+    {"PWM STRING", {1, 20, 0, 0, 1, 60, 0, 0, 90, 90, 0, 14, 0, 0, 0, 0, FT_LP, 80, 15, 0, 70, 75, 110, 90, 0, 70, 60, 80, 30, LS_TRI, LD_POS_AB, 90}},
+    {"FM BELL", {0, 0, WARP_FM, 70, 0, 0, 0, 0, 100, 0, 19, 0, 0, 0, 0, 0, FT_LP, 110, 10, 0, 0, 88, 0, 85, 0, 70, 0, 70, 40, LS_TRI, LD_POS_A, 0}},
+    {"ACID", {0, 90, 0, 0, 0, 90, 0, 0, 100, 0, 0, 0, 0, 0, 60, 30, FT_LP, 52, 95, 45, 0, 60, 90, 20, 0, 55, 0, 20, 40, LS_TRI, LD_POS_A, 0}},
+    {"DIGI ARP", {3, 30, 0, 0, 3, 70, WARP_BEND, 50, 100, 50, 12, 4, 0, 0, 10, 0, FT_LP, 85, 30, 20, 0, 60, 40, 40, 0, 55, 20, 40, 70, LS_SH, LD_POS_A, 90}},
+    {"WOBBLE", {4, 40, 0, 0, 0, 90, 0, 0, 100, 70, -12, 6, 60, 0, 50, 0, FT_LP, 60, 70, 0, 0, 60, 110, 25, 0, 60, 60, 30, 50, LS_SINE, LD_CUTOFF, 100}},
+    {"MIRROR PAD", {0, 60, WARP_MIRROR, 80, 2, 50, WARP_PWM, 60, 90, 80, 7, 10, 10, 5, 0, 0, FT_LP, 85, 25, 0, 75, 80, 110, 100, 0, 70, 60, 80, 20, LS_SINE, LD_POS_A, 60}},
+    {"NOISE FX", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 110, 20, 0, FT_BP, 70, 90, 0, 60, 80, 90, 90, 0, 70, 60, 80, 30, LS_SAW, LD_CUTOFF, 120}},
+    {"SUB BASS", {0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 100, 0, 30, 10, FT_LP, 70, 10, 0, 2, 60, 110, 30, 0, 60, 60, 30, 40, LS_TRI, LD_POS_A, 0}},
+    {"INIT", {0, 90, 0, 0, 0, 90, 0, 0, 100, 70, 0, 12, 30, 0, 10, 0, FT_LP, 68, 40, 24, 2, 55, 80, 30, 0, 45, 10, 35, 40, LS_TRI, LD_POS_A, 0}},
+};
+
+static void presets_load(void)
+{
+    if (plat_store_load(OBJ_PRESETS, &presets, sizeof presets) != (int)sizeof presets || presets.magic != PRESET_MAGIC) {
+        int i;
+        presets.magic = PRESET_MAGIC;
+        for (i = 0; i < NPRESET; i++)
+            presets.slot[i] = FACTORY[i];
+    }
+}
+
 /* ------------------------------------------------------------ state --- */
-#define SOUND_MAGIC 0x4C4D5331u          /* "LMS1" */
+#define SOUND_MAGIC 0x4C4D5332u          /* "LMS2" */
 #define SONG_MAGIC 0x4C4D4731u           /* "LMG1" */
 typedef struct {
     uint32_t magic;
     int8_t p[NPARAM];
+    uint8_t preset, preset_edited;
 } sound_rec_t;
 
 static struct {
@@ -121,6 +172,9 @@ static struct {
     int held_step;                       /* step mode: the step held (-1 none) */
     uint8_t held_turned, held_was_set;
     uint8_t sel_used;                    /* SEL held and used with a key (no next-track on release) */
+    uint8_t save_used;                   /* SAVE held and used with a key (no save-all on release) */
+    int preset;                          /* the preset loaded last */
+    uint8_t preset_edited;               /* its sound changed since */
     int last_note;                       /* new steps take the last note played */
     int touched;                         /* the K cell turned last (0..3), lit a moment; 4 = ALGO */
     uint32_t touched_at;
@@ -138,6 +192,8 @@ static void sound_defaults(void)
     int i;
     for (i = 0; i < NPARAM; i++)
         loom_p[i] = PI[i].def;
+    for (i = 0; i < NSYN; i++)           /* the synth: the first factory preset */
+        loom_p[i] = FACTORY[0].p[i];
 }
 
 static void put(int pat, int t, int s, int note, int vel)
@@ -192,6 +248,8 @@ static void load_all(void)
     if (plat_store_load(OBJ_SOUND, &r, sizeof r) == (int)sizeof r && r.magic == SOUND_MAGIC) {
         for (i = 0; i < NPARAM; i++)
             loom_p[i] = (int8_t)clamp(r.p[i], PI[i].lo, PI[i].hi);
+        ui.preset = r.preset % NPRESET;
+        ui.preset_edited = r.preset_edited & 1u;
     } else {
         sound_defaults();
     }
@@ -212,6 +270,8 @@ static int save_all(void)
     r.magic = SOUND_MAGIC;
     for (i = 0; i < NPARAM; i++)
         r.p[i] = loom_p[i];
+    r.preset = (uint8_t)ui.preset;
+    r.preset_edited = ui.preset_edited;
     return plat_store_save(OBJ_SOUND, &r, sizeof r) | plat_store_save(OBJ_SONG, &loom_song, sizeof loom_song)
            | plat_store_save(OBJ_PATS_A, &loom_pat[0], sizeof(pattern_t) * NPATS / 2)
            | plat_store_save(OBJ_PATS_B, &loom_pat[NPATS / 2], sizeof(pattern_t) * NPATS / 2);
@@ -244,6 +304,7 @@ void app_panic(void) { eng_panic(); }
 void app_init(void)
 {
     load_all();
+    presets_load();
     eng_init();
     ui.held_step = -1;
     ui.last_note = 60;
@@ -317,7 +378,9 @@ static void param_turn(int p, int e)
         return;
     loom_p[p] = (int8_t)v;
     ui.dirty = 1;
-    ui.redraw |= 6;
+    if (p < NSYN)
+        ui.preset_edited = 1;
+    ui.redraw |= 7;
 }
 
 static int song_sel;                     /* the song page's slot */
@@ -361,6 +424,41 @@ static void page_turn(int k, int e)      /* K1..K4 */
         song_sel = slot;
     }
     ui.dirty = 1;
+    ui.redraw |= 15;
+}
+
+static void preset_recall(int i)
+{
+    int k;
+    ui.preset = clamp(i, 0, NPRESET - 1);
+    for (k = 0; k < NSYN; k++)
+        loom_p[k] = (int8_t)clamp(presets.slot[ui.preset].p[k], PI[k].lo, PI[k].hi);
+    ui.preset_edited = 0;
+    ui.dirty = 1;
+    app_say("PRESET", presets.slot[ui.preset].name);
+    ui.redraw |= 15;
+}
+
+static void preset_store(int i)          /* SAVE held, a white key: the sound into that slot, kept at once */
+{
+    int k;
+    char t[8] = "SLOT ";
+    for (k = 0; k < NSYN; k++)
+        presets.slot[i].p[k] = loom_p[k];
+    if (i != ui.preset) {                /* a new slot takes the name of the sound it came from, numbered */
+        char n[10];
+        for (k = 0; k < 6 && presets.slot[ui.preset].name[k]; k++)
+            n[k] = presets.slot[ui.preset].name[k];
+        n[k++] = ' ';
+        int_text(i + 1, n + k);
+        for (k = 0; k < 10; k++)
+            presets.slot[i].name[k] = n[k];
+        presets.slot[i].name[9] = 0;
+    }
+    ui.preset = i;
+    ui.preset_edited = 0;
+    int_text(i + 1, t + 5);
+    app_say(plat_store_save(OBJ_PRESETS, &presets, sizeof presets) == 0 ? "STORED" : "STORE FAILED", t);
     ui.redraw |= 15;
 }
 
@@ -454,6 +552,12 @@ static int black_index(uint32_t k)
 static void key_down(uint32_t k, int vel)
 {
     int w = white_index(k), b = black_index(k), note;
+    if (ui.btn >> B_SAVE & 1u) {         /* SAVE held: a white key stores the sound in that preset slot */
+        if (w >= 0)
+            preset_store(w);
+        ui.save_used = 1;
+        return;
+    }
     if (ui.btn >> B_SEL & 1u) {          /* SEL held: white keys 1..5 mute */
         if (w >= 0 && w < NTRK) {
             loom_song.mute ^= (uint8_t)(1u << w);
@@ -501,6 +605,7 @@ static void key_up(uint32_t k)
 
 static void button(int b)
 {
+    /* (B_SAVE + 100: SAVE let go without a key: everything saved) */
     char t[16];
     switch (b) {
     case B_PLAY:
@@ -540,7 +645,7 @@ static void button(int b)
         ui.dirty = 1;
         break;
     }
-    case B_SAVE:
+    case B_SAVE + 100:                   /* (SAVE acts on release: input) */
         if (save_all() == 0) {
             ui.dirty = 0;
             app_say("SAVED", "");
@@ -571,14 +676,19 @@ static void input(void)
         uint32_t bit = 1u << k;
         if ((btn & bit) && !(ui.btn & bit)) {
             ui.btn |= bit;
-            if (k != B_SEL)
-                button((int)k);
-            else
+            if (k == B_SEL)
                 ui.sel_used = 0;
+            else if (k == B_SAVE) {
+                ui.save_used = 0;
+                app_say("SAVE", "OR KEY TO STORE");
+            } else
+                button((int)k);
         } else if (!(btn & bit) && (ui.btn & bit)) {
             ui.btn &= ~bit;
             if (k == B_SEL && !ui.sel_used)
                 set_track(ui.track + 1);
+            if (k == B_SAVE && !ui.save_used)
+                button(B_SAVE + 100);
         }
     }
     for (k = 0; k < NKEYS; k++) {
@@ -614,6 +724,9 @@ static void input(void)
             else
                 param_turn(P_CUTOFF, accel(e, 127));
             ui.redraw |= 7;
+        } else if (k == EN_PRESET && (ui.btn >> B_SEL & 1u)) {   /* SEL held: the presets */
+            ui.sel_used = 1;
+            preset_recall((ui.preset + (e > 0 ? 1 : -1) + NPRESET) % NPRESET);
         } else if (k == EN_PRESET) {     /* the pattern */
             int p = clamp(loom_tr.next_pat + (e > 0 ? 1 : -1), 0, NPATS - 1);
             char t[8] = "P";
@@ -683,7 +796,16 @@ static void draw_header(void)
             }
         }
         x = cv_text(x + 10, 8, &FONT_XS, t, C_WHITE);
-        cv_text(x + 8, 8, &FONT_XS, TRK_NAME[ui.track], C_AMB);
+        if (ui.track == 0) {
+            char n[14];
+            n[0] = 0;
+            text_cat(n, presets.slot[ui.preset].name);
+            if (ui.preset_edited)
+                text_cat(n, "*");
+            cv_text(x + 8, 8, &FONT_XS, n, C_AMB);
+        } else {
+            cv_text(x + 8, 8, &FONT_XS, TRK_NAME[ui.track], C_AMB);
+        }
         int_text(loom_song.tempo, t);
         text_cat(t, " BPM");
         cv_text(232 - text_w(&FONT_XS, t) - 18, 8, &FONT_XS, t, C_GRAY);
@@ -1000,6 +1122,10 @@ int app_expect(const char *what, int *got)
         *got = loom_song.mute;
     else if (!strcmp(what, "dirty"))
         *got = ui.dirty;
+    else if (!strcmp(what, "preset"))
+        *got = ui.preset;
+    else if (!strcmp(what, "a_wave"))
+        *got = loom_p[P_A_WAVE];
     else if (!strcmp(what, "cutoff"))
         *got = loom_p[P_CUTOFF];
     else if (what[0] == 's' && what[1] >= '0' && what[1] <= '4' && what[2] == '_')   /* sT_N: track T's step N note */

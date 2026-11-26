@@ -20,7 +20,7 @@ expect pat 0
 # ALGO turns the cutoff
 turn ALGO 10
 wait 100
-expect cutoff >76
+expect cutoff >50
 tap FX
 wait 50
 expect page 4
@@ -96,6 +96,25 @@ shot song.png
 tap PLAY
 wait 400
 wavstop
+# presets: SEL held, PRESETS turned: the next preset (GROWL), the track kept
+expect preset 0
+press SEL
+turn PRESET 1
+release SEL
+wait 30
+expect preset 1
+expect a_wave 4
+expect track 2
+shot preset.png
+# SAVE held, white key 3: stored in slot 3; SAVE let go: nothing else saved
+press SAVE
+key 4 down
+wait 20
+key 4 up
+release SAVE
+wait 30
+expect preset 2
+expect dirty 1
 tap SAVE
 wait 50
 expect dirty 0
@@ -103,3 +122,5 @@ reboot
 wait 900
 expect s1_0 0
 expect mute 8
+expect preset 2
+expect a_wave 4

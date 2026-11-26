@@ -15,6 +15,7 @@ or run on a real FM-1 yet. Don't flash it.
 - **Four synth drums**: kick, snare, hat, metallic perc, each with tune, decay, tone and level.
 - **Sequencer**: 8 patterns of up to 16 steps over 5 tracks, step entry and live recording, two parameter locks per
   step, swing, mutes, pattern copy, and a song of up to 16 slots (pattern and repeats).
+- **16 presets** for the synth: a factory set (basses, leads, pads, keys, plucks, FX) that you can save over.
 - A demo song on first start.
 
 Not yet: unison, the 8-slot mod matrix, the mod-assign button, effects, per-section mutes, and importing wavetables.
@@ -34,7 +35,8 @@ Not yet: unison, the 8-slot mod matrix, the mod-assign button, effects, per-sect
 | K1-K4 | The page's four values |
 | GLO | Song mode |
 | ARP | Copy the pattern to the next |
-| SAVE | Save everything |
+| SAVE | Tap: save everything. Hold SAVE + white key 1-16: store the synth sound in that preset slot |
+| SEL + PRESET | Browse the presets (hold SEL, turn PRESET) |
 | OCT- / OCT+ | Octave |
 
 ## Building
