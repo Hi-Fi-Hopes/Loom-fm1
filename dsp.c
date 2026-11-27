@@ -232,10 +232,10 @@ static void q_push(uint32_t e)
     q_ev[h & 63u] = e;
     q_head = h + 1u;
 }
-void eng_note_on(int note, int vel) { q_push(0x01000000u | (uint32_t)(note & 127) << 8 | (uint32_t)(vel & 127)); }
-void eng_note_off(int note) { q_push(0x02000000u | (uint32_t)(note & 127) << 8); }
-void eng_drum(int d, int vel) { q_push(0x03000000u | (uint32_t)(d & 3) << 8 | (uint32_t)(vel & 127)); }
-void eng_play(int on) { q_push(on ? 0x04000000u : 0x05000000u); }
+void eng_note_on(int note, int vel) { q_push((1u << 24) | (uint32_t)(note & 127) << 8 | (uint32_t)(vel & 127)); }
+void eng_note_off(int note) { q_push((2u << 24) | (uint32_t)(note & 127) << 8); }
+void eng_drum(int d, int vel) { q_push((3u << 24) | (uint32_t)(d & 3) << 8 | (uint32_t)(vel & 127)); }
+void eng_play(int on) { q_push(on ? (4u << 24) : (5u << 24)); }
 
 /* -------------------------------------------------------------- drums --- */
 typedef struct {
