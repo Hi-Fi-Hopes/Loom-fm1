@@ -70,6 +70,13 @@ static void text_cat(char *d, const char *s)
         *d++ = *s++;
     *d = 0;
 }
+static int text_len(const char *s)
+{
+    int n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
 static void int_text(int32_t v, char *b)
 {
     char t[12];
@@ -816,7 +823,7 @@ static void draw_header(void)
             int_text(loom_tr.pat + 1, t + 1);
             if (loom_tr.next_pat != loom_tr.pat) {
                 text_cat(t, ">");
-                int_text(loom_tr.next_pat + 1, t + strlen(t));
+                int_text(loom_tr.next_pat + 1, t + text_len(t));
             }
         }
         x = cv_text(x + 10, 8, &FONT_XS, t, C_WHITE);
