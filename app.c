@@ -8,7 +8,7 @@
  *              track. Hold a step and turn: SELECT its note, ALGO / K1..K4 lock that parameter on that step
  *   SEL        next track; held with black keys 1..5: that track; held with white keys 1..5: mute or unmute
  *   PLAY, REC  start / stop; record what is played into the pattern while playing
- *   SELECT     page; HOME the oscillators, FX the filter, ENV the envelopes, LFO
+ *   SELECT     page; HOME the oscillators, FX the filter, delay, reverb in turn, ENV the envelopes, LFO
  *   EDIT       the visuals: ambient, scope, spectrum, then off again (a page button leaves them)
  *   ALGO       filter cutoff, always
  *   PRESET     the pattern (queued to the end of the bar while playing)
@@ -20,21 +20,23 @@
 #include "loom.h"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
-enum { K_NUM, K_SIGNED, K_WAVE, K_WARP, K_FTYPE, K_LSHAPE, K_LDEST };
+enum { K_NUM, K_SIGNED, K_WAVE, K_WARP, K_FTYPE, K_LSHAPE, K_LDEST, K_DTIME };
 typedef struct {
     const char *name;
     int8_t lo, hi, def;
     uint8_t kind;
 } pinfo_t;
 static const pinfo_t PI[NPARAM] = {
-    {"WAVE", 0, 5, 0, K_WAVE}, {"POS", 0, 127, 90, K_NUM}, {"WARP", 0, NWARP - 1, 0, K_WARP}, {"AMOUNT", 0, 127, 0, K_NUM},
-    {"WAVE", 0, 5, 0, K_WAVE}, {"POS", 0, 127, 90, K_NUM}, {"WARP", 0, NWARP - 1, 0, K_WARP}, {"AMOUNT", 0, 127, 0, K_NUM},
+    {"WAVE", 0, LOOM_TABLES - 1, 0, K_WAVE}, {"POS", 0, 127, 90, K_NUM}, {"WARP", 0, NWARP - 1, 0, K_WARP}, {"AMOUNT", 0, 127, 0, K_NUM},
+    {"WAVE", 0, LOOM_TABLES - 1, 0, K_WAVE}, {"POS", 0, 127, 90, K_NUM}, {"WARP", 0, NWARP - 1, 0, K_WARP}, {"AMOUNT", 0, 127, 0, K_NUM},
     {"A LEVEL", 0, 127, 100, K_NUM}, {"B LEVEL", 0, 127, 70, K_NUM}, {"B SEMI", -24, 24, 0, K_SIGNED}, {"B FINE", -50, 50, 12, K_SIGNED},
     {"SUB", 0, 127, 30, K_NUM}, {"NOISE", 0, 127, 0, K_NUM}, {"DRIVE", 0, 127, 10, K_NUM}, {"GLIDE", 0, 127, 0, K_NUM},
     {"TYPE", 0, NFT - 1, FT_LP, K_FTYPE}, {"CUTOFF", 0, 127, 68, K_NUM}, {"RES", 0, 127, 40, K_NUM}, {"ENV AMT", -64, 63, 24, K_SIGNED},
     {"ATTACK", 0, 127, 2, K_NUM}, {"DECAY", 0, 127, 55, K_NUM}, {"SUSTAIN", 0, 127, 80, K_NUM}, {"RELEASE", 0, 127, 30, K_NUM},
     {"ATTACK", 0, 127, 0, K_NUM}, {"DECAY", 0, 127, 45, K_NUM}, {"SUSTAIN", 0, 127, 10, K_NUM}, {"RELEASE", 0, 127, 35, K_NUM},
     {"RATE", 0, 127, 40, K_NUM}, {"SHAPE", 0, NLS - 1, LS_TRI, K_LSHAPE}, {"DEST", 0, NLD - 1, LD_POS_A, K_LDEST}, {"DEPTH", 0, 127, 0, K_NUM},
+    {"CHORUS", 0, 127, 0, K_NUM}, {"DELAY", 0, 127, 0, K_NUM}, {"TIME", 0, NDLY_DIV - 1, 4, K_DTIME}, {"FEEDBACK", 0, 127, 50, K_NUM},
+    {"REVERB", 0, 127, 0, K_NUM}, {"SIZE", 0, 127, 70, K_NUM}, {"TONE", 0, 127, 70, K_NUM}, {"DRIFT", 0, 127, 0, K_NUM},
     {"TUNE", 0, 127, 40, K_NUM}, {"DECAY", 0, 127, 50, K_NUM}, {"TONE", 0, 127, 30, K_NUM}, {"LEVEL", 0, 127, 110, K_NUM},
     {"TUNE", 0, 127, 50, K_NUM}, {"DECAY", 0, 127, 40, K_NUM}, {"TONE", 0, 127, 60, K_NUM}, {"LEVEL", 0, 127, 90, K_NUM},
     {"TUNE", 0, 127, 60, K_NUM}, {"DECAY", 0, 127, 12, K_NUM}, {"TONE", 0, 127, 70, K_NUM}, {"LEVEL", 0, 127, 70, K_NUM},
@@ -43,22 +45,24 @@ static const pinfo_t PI[NPARAM] = {
 static const char *const WARP_NAME[NWARP] = {"OFF", "SYNC", "BEND", "PWM", "MIRROR", "FM"};
 static const char *const FT_NAME[NFT] = {"LOW", "BAND", "HIGH"};
 static const char *const LS_NAME[NLS] = {"SINE", "TRI", "SAW", "SQUARE", "S+H"};
+static const char *const DT_NAME[NDLY_DIV] = {"1/16", "1/8T", "1/8", "1/8D", "1/4", "1/4T", "1/4D", "1/2"};
 static const char *const LD_NAME[NLD] = {"POS A", "POS B", "POS A+B", "CUTOFF", "PITCH"};
 static const char *const TRK_NAME[NTRK] = {"SYNTH", "KICK", "SNARE", "HAT", "PERC"};
 static const char *const TRK_SHORT[NTRK] = {"SYN", "KIK", "SNR", "HAT", "PRC"};
 
 /* the pages: four parameters each on K1..K4 (-1: a page of its own, below) */
-enum { PG_OSC_A, PG_OSC_B, PG_MIX, PG_EXTRA, PG_FILTER, PG_AENV, PG_FENV, PG_LFO, PG_DRUM, PG_PATTERN, PG_SONG, NPAGE };
+enum { PG_OSC_A, PG_OSC_B, PG_MIX, PG_EXTRA, PG_FILTER, PG_AENV, PG_FENV, PG_LFO, PG_DELAY, PG_REVERB, PG_DRUM, PG_PATTERN, PG_SONG, NPAGE };
 /* the visuals, over the pages (EDIT steps through them, and back to none) */
 enum { VIS_OFF, VIS_AMBIENT, VIS_SCOPE, VIS_SPECTRUM, NVIS };
 static const char *const VIS_NAME[NVIS] = {"OFF", "AMBIENT", "SCOPE", "SPECTRUM"};
 static const char *const PG_NAME[NPAGE] = {"OSC A", "OSC B", "MIX", "SUB NOISE", "FILTER", "AMP ENV", "FILTER ENV",
-                                           "LFO", "DRUM", "PATTERN", "SONG"};
+                                           "LFO", "DELAY", "REVERB", "DRUM", "PATTERN", "SONG"};
 static const int8_t PG_P[PG_DRUM][4] = {
     {P_A_WAVE, P_A_POS, P_A_WARP, P_A_AMT}, {P_B_WAVE, P_B_POS, P_B_WARP, P_B_AMT},
     {P_A_LVL, P_B_LVL, P_B_SEMI, P_B_FINE}, {P_SUB, P_NOISE, P_DRIVE, P_GLIDE},
     {P_F_TYPE, P_CUTOFF, P_RES, P_F_ENV}, {P_AA, P_AD, P_AS, P_AR}, {P_FA, P_FD, P_FS, P_FR},
-    {P_L_RATE, P_L_SHAPE, P_L_DEST, P_L_DEPTH},
+    {P_L_RATE, P_L_SHAPE, P_L_DEST, P_L_DEPTH}, {P_CHORUS, P_DLY_MIX, P_DLY_TIME, P_DLY_FB},
+    {P_REV_MIX, P_REV_SIZE, P_REV_TONE, P_DRIFT},
 };
 
 /* ------------------------------------------------------------ text helpers --- */
@@ -108,6 +112,7 @@ static void param_text(int p, int v, char *b)
     case K_WARP: text_cat(b, WARP_NAME[v % NWARP]); break;
     case K_FTYPE: text_cat(b, FT_NAME[v % NFT]); break;
     case K_LSHAPE: text_cat(b, LS_NAME[v % NLS]); break;
+    case K_DTIME: text_cat(b, DT_NAME[v % NDLY_DIV]); break;
     case K_LDEST: text_cat(b, LD_NAME[v % NLD]); break;
     case K_SIGNED:
         if (v > 0)
@@ -120,57 +125,57 @@ static void param_text(int p, int v, char *b)
 
 
 /* ------------------------------------------------------------ presets --- */
-/* 16 slots of the synth's sound (the first NSYN parameters: the drums stay with the song); the factory's fill them
- * until a slot is saved over */
+/* 128 slots of the synth's sound (the first NSYN parameters: the drums stay with the song), in 8 banks of 16. The
+ * factory's sounds (presets.h, made by tools/presets.py) live in the firmware; a slot saved over is kept in one of two
+ * store objects (64 slots each) and marked as the player's, so a later firmware's factory set still shows through the
+ * slots never saved over */
 #define NSYN P_D0_TUNE
-#define NPRESET 16
-#define PRESET_MAGIC 0x4C4D5031u         /* "LMP1" */
+#define NPRESET 128
+#define NBANK 8
+#define PRE_HALF 64
+#define PRESET_MAGIC 0x4C4D5033u         /* "LMP3" */
+#define PNAME 12                         /* a name: 11 characters at most */
 typedef struct {
-    char name[10];
+    char name[PNAME];
     int8_t p[NSYN];
 } preset_t;
 typedef struct {
     uint32_t magic;
-    preset_t slot[NPRESET];
+    uint8_t mine[PRE_HALF / 8];          /* bit set: the slot holds the player's sound */
+    preset_t slot[PRE_HALF];
 } presets_t;
-static presets_t presets;
+static presets_t presets[2];
 _Static_assert(sizeof(presets_t) <= PLAT_STORE_MAX, "the presets fit an object");
 
-/* A wave, pos, warp, amt | B wave, pos, warp, amt | A lvl, B lvl, B semi, B fine | sub, noise, drive, glide |
- * filter type, cutoff, res, env | amp A D S R | filter A D S R | LFO rate, shape, dest, depth
- * tables: 0 BASIC 1 PWM 2 VOCAL 3 DIGI 4 GROWL 5 GLASS; warps: 0 off 1 sync 2 bend 3 pwm 4 mirror 5 fm */
-static const preset_t FACTORY[NPRESET] = {
-    {"SAW BASS", {0, 90, 0, 0, 0, 90, 0, 0, 100, 60, -12, 8, 50, 0, 20, 0, FT_LP, 45, 50, 30, 0, 60, 70, 25, 0, 55, 0, 30, 40, LS_TRI, LD_POS_A, 0}},
-    {"GROWL", {4, 60, 2, 40, 4, 80, 0, 0, 100, 80, 0, 10, 40, 0, 60, 0, FT_LP, 70, 60, 10, 0, 70, 100, 25, 0, 60, 40, 30, 55, LS_SINE, LD_POS_AB, 70}},
-    {"REESE", {0, 90, 0, 0, 0, 90, 0, 0, 90, 90, 0, 25, 60, 0, 30, 0, FT_LP, 55, 30, 5, 5, 70, 110, 35, 0, 60, 60, 30, 20, LS_TRI, LD_CUTOFF, 30}},
-    {"SYNC LEAD", {0, 75, WARP_SYNC, 50, 1, 10, 0, 0, 100, 50, 12, 5, 0, 0, 20, 30, FT_LP, 85, 35, 15, 0, 60, 100, 40, 0, 50, 50, 30, 75, LS_SINE, LD_PITCH, 3}},
-    {"VOX PAD", {2, 30, 0, 0, 2, 70, WARP_MIRROR, 40, 90, 80, 0, 12, 20, 10, 0, 0, FT_LP, 90, 20, 0, 72, 80, 110, 95, 0, 70, 60, 80, 25, LS_TRI, LD_POS_AB, 80}},
-    {"GLASS KEY", {5, 40, 0, 0, 5, 80, WARP_FM, 30, 100, 50, 12, 0, 0, 0, 0, 0, FT_LP, 95, 20, 0, 0, 85, 30, 70, 0, 60, 40, 60, 40, LS_TRI, LD_POS_A, 0}},
-    {"PLUCK", {3, 50, 0, 0, 0, 60, 0, 0, 100, 40, 0, 6, 20, 0, 10, 0, FT_LP, 40, 55, 45, 0, 62, 0, 55, 0, 55, 0, 40, 40, LS_TRI, LD_POS_A, 0}},
-    {"PWM STRING", {1, 20, 0, 0, 1, 60, 0, 0, 90, 90, 0, 14, 0, 0, 0, 0, FT_LP, 80, 15, 0, 70, 75, 110, 90, 0, 70, 60, 80, 30, LS_TRI, LD_POS_AB, 90}},
-    {"FM BELL", {0, 0, WARP_FM, 70, 0, 0, 0, 0, 100, 0, 19, 0, 0, 0, 0, 0, FT_LP, 110, 10, 0, 0, 88, 0, 85, 0, 70, 0, 70, 40, LS_TRI, LD_POS_A, 0}},
-    {"ACID", {0, 90, 0, 0, 0, 90, 0, 0, 100, 0, 0, 0, 0, 0, 60, 30, FT_LP, 52, 95, 45, 0, 60, 90, 20, 0, 55, 0, 20, 40, LS_TRI, LD_POS_A, 0}},
-    {"DIGI ARP", {3, 30, 0, 0, 3, 70, WARP_BEND, 50, 100, 50, 12, 4, 0, 0, 10, 0, FT_LP, 85, 30, 20, 0, 60, 40, 40, 0, 55, 20, 40, 70, LS_SH, LD_POS_A, 90}},
-    {"WOBBLE", {4, 40, 0, 0, 0, 90, 0, 0, 100, 70, -12, 6, 60, 0, 50, 0, FT_LP, 60, 70, 0, 0, 60, 110, 25, 0, 60, 60, 30, 50, LS_SINE, LD_CUTOFF, 100}},
-    {"MIRROR PAD", {0, 60, WARP_MIRROR, 80, 2, 50, WARP_PWM, 60, 90, 80, 7, 10, 10, 5, 0, 0, FT_LP, 85, 25, 0, 75, 80, 110, 100, 0, 70, 60, 80, 20, LS_SINE, LD_POS_A, 60}},
-    {"NOISE FX", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 110, 20, 0, FT_BP, 70, 90, 0, 60, 80, 90, 90, 0, 70, 60, 80, 30, LS_SAW, LD_CUTOFF, 120}},
-    {"SUB BASS", {0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 100, 0, 30, 10, FT_LP, 70, 10, 0, 2, 60, 110, 30, 0, 60, 60, 30, 40, LS_TRI, LD_POS_A, 0}},
-    {"INIT", {0, 90, 0, 0, 0, 90, 0, 0, 100, 70, 0, 12, 30, 0, 10, 0, FT_LP, 68, 40, 24, 2, 55, 80, 30, 0, 45, 10, 35, 40, LS_TRI, LD_POS_A, 0}},
-};
+#include "presets.h"                     /* FACTORY[NPRESET], BANK_NAME[NBANK] */
+
+static const preset_t *preset_get(int i)
+{
+    const presets_t *h = &presets[i / PRE_HALF];
+    int j = i % PRE_HALF;
+    if (h->mine[j >> 3] >> (j & 7) & 1u)
+        return &h->slot[j];
+    return &FACTORY[i];
+}
 
 static void presets_load(void)
 {
-    if (plat_store_load(OBJ_PRESETS, &presets, sizeof presets) != (int)sizeof presets || presets.magic != PRESET_MAGIC) {
-        int i;
-        presets.magic = PRESET_MAGIC;
-        for (i = 0; i < NPRESET; i++)
-            presets.slot[i] = FACTORY[i];
+    int h;
+    for (h = 0; h < 2; h++) {
+        presets_t *x = &presets[h];
+        if (plat_store_load(h ? OBJ_PRESETS_B : OBJ_PRESETS, x, sizeof *x) != (int)sizeof *x
+            || x->magic != PRESET_MAGIC) {
+            uint32_t k;
+            for (k = 0; k < sizeof *x; k++)
+                ((uint8_t *)x)[k] = 0;
+            x->magic = PRESET_MAGIC;
+        }
     }
 }
 
 /* ------------------------------------------------------------ state --- */
-#define SOUND_MAGIC 0x4C4D5332u          /* "LMS2" */
-#define SONG_MAGIC 0x4C4D4731u           /* "LMG1" */
+#define SOUND_MAGIC 0x4C4D5333u          /* "LMS3" */
+#define SONG_MAGIC 0x4C4D4732u           /* "LMG2": the locks name parameters, renumbered in 0.4 */
 typedef struct {
     uint32_t magic;
     int8_t p[NPARAM];
@@ -449,38 +454,59 @@ static void page_turn(int k, int e)      /* K1..K4 */
     ui.redraw |= 15;
 }
 
+static void preset_title(int i, char *t)  /* "PADS 1 3": the bank and the slot in it */
+{
+    t[0] = 0;
+    text_cat(t, BANK_NAME[i / 16]);
+    text_cat(t, " ");
+    int_text(i % 16 + 1, t + text_len(t));
+}
+
 static void preset_recall(int i)
 {
     int k;
+    char t[20];
+    const preset_t *x;
     ui.preset = clamp(i, 0, NPRESET - 1);
+    x = preset_get(ui.preset);
     for (k = 0; k < NSYN; k++)
-        loom_p[k] = (int8_t)clamp(presets.slot[ui.preset].p[k], PI[k].lo, PI[k].hi);
+        loom_p[k] = (int8_t)clamp(x->p[k], PI[k].lo, PI[k].hi);
     ui.preset_edited = 0;
     ui.dirty = 1;
-    app_say("PRESET", presets.slot[ui.preset].name);
+    preset_title(ui.preset, t);
+    app_say(t, x->name);
     ui.redraw |= 15;
 }
 
-static void preset_store(int i)          /* SAVE held, a white key: the sound into that slot, kept at once */
+/* SAVE held, a white key: the sound into that slot of the bank shown, kept at once */
+static void preset_store(int w)
 {
-    int k;
-    char t[8] = "SLOT ";
+    int k, i = ui.preset / 16 * 16 + w, j = i % PRE_HALF;
+    presets_t *h = &presets[i / PRE_HALF];
+    preset_t *x = &h->slot[j];
+    char t[20];
     for (k = 0; k < NSYN; k++)
-        presets.slot[i].p[k] = loom_p[k];
+        x->p[k] = loom_p[k];
     if (i != ui.preset) {                /* a new slot takes the name of the sound it came from, numbered */
-        char n[10];
-        for (k = 0; k < 6 && presets.slot[ui.preset].name[k]; k++)
-            n[k] = presets.slot[ui.preset].name[k];
+        const char *from = preset_get(ui.preset)->name;
+        char n[PNAME];
+        for (k = 0; k < 8 && from[k]; k++)
+            n[k] = from[k];
         n[k++] = ' ';
-        int_text(i + 1, n + k);
-        for (k = 0; k < 10; k++)
-            presets.slot[i].name[k] = n[k];
-        presets.slot[i].name[9] = 0;
+        int_text(i % 16 + 1, n + k);
+        for (k = 0; k < PNAME; k++)
+            x->name[k] = n[k];
+        x->name[PNAME - 1] = 0;
+    } else if (!(h->mine[j >> 3] >> (j & 7) & 1u)) {
+        for (k = 0; k < PNAME; k++)
+            x->name[k] = FACTORY[i].name[k];
     }
+    h->mine[j >> 3] |= (uint8_t)(1u << (j & 7));
     ui.preset = i;
     ui.preset_edited = 0;
-    int_text(i + 1, t + 5);
-    app_say(plat_store_save(OBJ_PRESETS, &presets, sizeof presets) == 0 ? "STORED" : "STORE FAILED", t);
+    preset_title(i, t);
+    app_say(plat_store_save(i / PRE_HALF ? OBJ_PRESETS_B : OBJ_PRESETS, h, sizeof *h) == 0 ? "STORED" : "STORE FAILED",
+            t);
     ui.redraw |= 15;
 }
 
@@ -496,7 +522,7 @@ static void set_page(int pg)
 static void set_track(int t)
 {
     ui.track = (t % NTRK + NTRK) % NTRK;
-    if (ui.track > 0 && ui.page <= PG_LFO)
+    if (ui.track > 0 && ui.page < PG_DRUM)
         ui.page = PG_DRUM;               /* a drum: its page */
     else if (ui.track == 0 && ui.page == PG_DRUM)
         ui.page = PG_OSC_A;
@@ -654,7 +680,7 @@ static void button(int b)
         lcd_fill(0, 0, 240, 240, C_BLACK);
         break;
     case B_HOME: set_page(ui.page == PG_OSC_A ? PG_OSC_B : PG_OSC_A); break;
-    case B_FX: set_page(PG_FILTER); break;
+    case B_FX: set_page(ui.page == PG_FILTER ? PG_DELAY : ui.page == PG_DELAY ? PG_REVERB : PG_FILTER); break;
     case B_ENV: set_page(ui.page == PG_AENV ? PG_FENV : PG_AENV); break;
     case B_LFO: set_page(PG_LFO); break;
     case B_GLO:
@@ -747,6 +773,9 @@ static void input(void)
             } else {
                 set_page(ui.page + (e > 0 ? 1 : -1));
             }
+        } else if (k == EN_ALGO && (ui.btn >> B_SEL & 1u)) {     /* SEL held: a bank at a time */
+            ui.sel_used = 1;
+            preset_recall(((ui.preset / 16 + (e > 0 ? 1 : -1) + NBANK) % NBANK) * 16);
         } else if (k == EN_ALGO) {       /* cutoff, always */
             ui.touched = 4;
             ui.touched_at = plat_ms();
@@ -758,6 +787,7 @@ static void input(void)
         } else if (k == EN_PRESET && (ui.btn >> B_SEL & 1u)) {   /* SEL held: the presets */
             ui.sel_used = 1;
             preset_recall((ui.preset + (e > 0 ? 1 : -1) + NPRESET) % NPRESET);
+
         } else if (k == EN_PRESET) {     /* the pattern */
             int p = clamp(loom_tr.next_pat + (e > 0 ? 1 : -1), 0, NPATS - 1);
             char t[8] = "P";
@@ -830,7 +860,7 @@ static void draw_header(void)
         if (ui.track == 0) {
             char n[14];
             n[0] = 0;
-            text_cat(n, presets.slot[ui.preset].name);
+            text_cat(n, preset_get(ui.preset)->name);
             if (ui.preset_edited)
                 text_cat(n, "*");
             cv_text(x + 8, 8, &FONT_XS, n, C_AMB);
@@ -1267,7 +1297,7 @@ static void draw_ambient_band(int32_t y0)    /* rows y0 .. y0+119 of the ambient
             text_cat(t2, "P");
             int_text(loom_tr.pat + 1, t2 + 1);
             cv_text(8, 4, &FONT_XS, t2, C_DIM);
-            cv_text(36, 4, &FONT_XS, presets.slot[ui.preset].name, C_DIM);
+            cv_text(36, 4, &FONT_XS, preset_get(ui.preset)->name, C_DIM);
         }
         if (pop_on())
             draw_popup(30);

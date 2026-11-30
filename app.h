@@ -14,8 +14,8 @@
 
 /* the store: the sound, the song, the patterns in two halves (PLAT_STORE_MAX is 3840 bytes an object), the panel's
  * calibration (the platform's); each object two 4 KiB sectors in the data area */
-enum { OBJ_SOUND, OBJ_SONG, OBJ_PATS_A, OBJ_PATS_B, OBJ_PANEL, OBJ_PRESETS, OBJ_NOBJ };
-#define APP_STORE_MAP {0xD0000u, 0xD2000u, 0xD4000u, 0xD6000u, 0xDC000u, 0xD8000u}
+enum { OBJ_SOUND, OBJ_SONG, OBJ_PATS_A, OBJ_PATS_B, OBJ_PANEL, OBJ_PRESETS, OBJ_PRESETS_B, OBJ_NOBJ };
+#define APP_STORE_MAP {0xD0000u, 0xD2000u, 0xD4000u, 0xD6000u, 0xDC000u, 0xD8000u, 0xDA000u}
 
 /* the contract: the platform calls these */
 void app_init(void);

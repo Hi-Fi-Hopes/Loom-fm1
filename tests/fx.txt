@@ -1,0 +1,26 @@
+# the effects: FX steps filter, delay, reverb; everything at full, a chord, then the tail
+wait 900
+tap FX
+tap FX
+wait 30
+expect page 8
+turn K1 127
+turn K2 127
+turn K4 127
+tap FX
+wait 30
+expect page 9
+shot fx_reverb.png
+turn K1 127
+turn K2 127
+turn K4 127
+wav fx.wav
+key 7 down 110
+key 9 down 110
+key 11 down 110
+wait 1500
+key 7 up
+key 9 up
+key 11 up
+wait 8000
+wavstop
