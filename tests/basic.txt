@@ -62,7 +62,7 @@ wait 20
 key 3 up
 wait 20
 expect track 1
-expect page 8
+expect page 10
 expect s1_0 60
 key 0 down
 wait 20
@@ -110,7 +110,7 @@ expect track 2
 # song mode: A A B B
 tap GLO
 wait 30
-expect page 10
+expect page 12
 wav song.wav
 tap PLAY
 wait 6000
@@ -120,14 +120,14 @@ shot song.png
 tap PLAY
 wait 400
 wavstop
-# presets: SEL held, PRESETS turned: the next preset (GROWL), the track kept
+# presets: SEL held, PRESETS turned: the next preset (TAPE HYMN, the WARM table), the track kept
 expect preset 0
 press SEL
 turn PRESET 1
 release SEL
 wait 30
 expect preset 1
-expect a_wave 4
+expect a_wave 14
 expect track 2
 shot preset.png
 # SAVE held, white key 3: stored in slot 3; SAVE let go: nothing else saved
@@ -147,4 +147,47 @@ wait 900
 expect s1_0 0
 expect mute 8
 expect preset 2
-expect a_wave 4
+expect a_wave 14
+# SEL held, ALGO turned: a bank at a time (KEYS is bank 5, slot 64), then back
+press SEL
+turn ALGO 1
+turn ALGO 1
+turn ALGO 1
+turn ALGO 1
+release SEL
+wait 30
+expect preset 64
+expect a_wave 9
+shot bank.png
+press SEL
+turn ALGO -1
+release SEL
+wait 30
+expect preset 48
+# SAVE held, white key 3 in the PADS 4 bank: stored in slot 50, kept over a restart
+press SAVE
+key 4 down
+wait 20
+key 4 up
+release SAVE
+wait 30
+expect preset 50
+tap SAVE
+wait 50
+reboot
+wait 900
+expect preset 50
+expect a_wave 1
+# (BREATHING, the factory sound there, is the CHOIR table: 1 is the stored PULSE GLOW)
+# recalled from the store, not the sound kept: 51 (MORPHOSIS, VOCAL), then 50 again (the stored PWM)
+press SEL
+turn PRESET 1
+release SEL
+wait 30
+expect a_wave 2
+press SEL
+turn PRESET -1
+release SEL
+wait 30
+expect preset 50
+expect a_wave 1

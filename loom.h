@@ -10,6 +10,8 @@
 #define NTRK 5                  /* 0 synth, 1 kick, 2 snare, 3 hat, 4 perc */
 #define NDRUM 4
 #define NSONG 16
+#define LOOM_TABLES 16           /* wavetables (tools/gen_tables.py) */
+#define NDLY_DIV 8              /* delay times: 1/16 1/8T 1/8 1/8D 1/4 1/4T 1/4D 1/2 */
 #define NVOICE 6                /* synth polyphony [guess: to be profiled on the FM-1] */
 
 /* the sound's parameters, each an int8 in its own range (PARAM_INFO in app.c) */
@@ -22,6 +24,8 @@ enum {
     P_AA, P_AD, P_AS, P_AR,
     P_FA, P_FD, P_FS, P_FR,
     P_L_RATE, P_L_SHAPE, P_L_DEST, P_L_DEPTH,
+    P_CHORUS, P_DLY_MIX, P_DLY_TIME, P_DLY_FB,       /* the effects: chorus, the tempo-synced delay */
+    P_REV_MIX, P_REV_SIZE, P_REV_TONE, P_DRIFT,      /* the reverb, and each voice's slow pitch drift */
     P_D0_TUNE, P_D0_DECAY, P_D0_TONE, P_D0_LVL,      /* kick, then snare, hat, perc: 4 each */
     P_D1_TUNE, P_D1_DECAY, P_D1_TONE, P_D1_LVL,
     P_D2_TUNE, P_D2_DECAY, P_D2_TONE, P_D2_LVL,
@@ -91,6 +95,13 @@ void eng_note_off(int note);
 void eng_drum(int d, int vel);          /* a drum, now */
 void eng_play(int on);                  /* start from step 1 / stop */
 void eng_panic(void);
+/* MIDI, from the audio interrupt only (app_render, before eng_render) */
+void eng_isr_note_on(int note, int vel);
+void eng_isr_note_off(int note);
+void eng_isr_bend(int v14);             /* 0..16383, 8192 = none */
+void eng_isr_sustain(int on);
+void eng_isr_all_off(void);
+void eng_isr_drum(int d, int vel);
 int eng_voices(void);                   /* voices sounding (for tests) */
 /* a voice's single-cycle frame as the screen draws it: table t, position 0..1, warp, amount 0..1; out[n] in -1..1 */
 void eng_frame(int t, float pos, int warp, float amt, float *out, int n);

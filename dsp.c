@@ -4,6 +4,9 @@
 #include "loom.h"
 #include "fastmath.h"
 #include "wavetables.h"
+#include "plat.h"                        /* PLAT_POOL */
+
+_Static_assert(WT_TABLES == LOOM_TABLES, "loom.h LOOM_TABLES matches the generated tables");
 
 int8_t loom_p[NPARAM];
 pattern_t loom_pat[NPATS];
@@ -117,6 +120,8 @@ typedef struct {
     env_t amp, fenv;
     float ic1, ic2;                      /* the filter's state */
     float pan;
+    float drift, drift_v;                /* the voice's own slow detune (DRIFT) */
+    uint8_t sus;                         /* let go while the sustain pedal is down: released with the pedal */
 } voice_t;
 
 static voice_t vc[NVOICE];
@@ -200,17 +205,55 @@ found:
             v->amp.lvl = v->fenv.lvl = 0.0f;
         }
         v->amp.stage = v->fenv.stage = ENV_ATK;
-        v->pan = (best & 1) ? 0.12f : -0.12f;
+        v->sus = 0;
+        v->pan = ((float)best - 2.5f) * 0.08f;   /* (spread across the field) */
     }
 }
+static uint8_t sustain;                  /* the pedal (MIDI CC 64) */
+static float bend_semi;                  /* the pitch bend, semitones (MIDI) */
 static void voice_off(int note)
 {
     int i;
     for (i = 0; i < NVOICE; i++)
         if (vc[i].note == note && vc[i].amp.stage != ENV_IDLE && vc[i].amp.stage != ENV_REL) {
+            if (sustain) {
+                vc[i].sus = 1;
+                continue;
+            }
             vc[i].amp.stage = vc[i].fenv.stage = ENV_REL;
             vc[i].note = -1;
         }
+}
+
+/* MIDI from app_render, in the audio interrupt before eng_render: straight to the voices, not through the UI's queue */
+void eng_isr_note_on(int note, int vel) { voice_on(note & 127, (float)(vel ? vel : 100) / 127.0f, -1); }
+void eng_isr_note_off(int note) { voice_off(note & 127); }
+void eng_isr_bend(int v14) { bend_semi = (float)(v14 - 8192) * (2.0f / 8192.0f); }   /* +-2 semitones */
+void eng_isr_sustain(int on)
+{
+    int i;
+    sustain = (uint8_t)(on != 0);
+    if (!sustain)
+        for (i = 0; i < NVOICE; i++)
+            if (vc[i].sus) {
+                vc[i].sus = 0;
+                if (vc[i].amp.stage != ENV_IDLE) {
+                    vc[i].amp.stage = vc[i].fenv.stage = ENV_REL;
+                    vc[i].note = -1;
+                }
+            }
+}
+void eng_isr_all_off(void)
+{
+    int i;
+    sustain = 0;
+    for (i = 0; i < NVOICE; i++) {
+        vc[i].sus = 0;
+        if (vc[i].amp.stage != ENV_IDLE && vc[i].amp.stage != ENV_REL) {
+            vc[i].amp.stage = vc[i].fenv.stage = ENV_REL;
+            vc[i].note = -1;
+        }
+    }
 }
 
 int eng_voices(void)
@@ -232,10 +275,10 @@ static void q_push(uint32_t e)
     q_ev[h & 63u] = e;
     q_head = h + 1u;
 }
-void eng_note_on(int note, int vel) { q_push(0x01000000u | (uint32_t)(note & 127) << 8 | (uint32_t)(vel & 127)); }
-void eng_note_off(int note) { q_push(0x02000000u | (uint32_t)(note & 127) << 8); }
-void eng_drum(int d, int vel) { q_push(0x03000000u | (uint32_t)(d & 3) << 8 | (uint32_t)(vel & 127)); }
-void eng_play(int on) { q_push(on ? 0x04000000u : 0x05000000u); }
+void eng_note_on(int note, int vel) { q_push((1u << 24) | (uint32_t)(note & 127) << 8 | (uint32_t)(vel & 127)); }
+void eng_note_off(int note) { q_push((2u << 24) | (uint32_t)(note & 127) << 8); }
+void eng_drum(int d, int vel) { q_push((3u << 24) | (uint32_t)(d & 3) << 8 | (uint32_t)(vel & 127)); }
+void eng_play(int on) { q_push(on ? (4u << 24) : (5u << 24)); }
 
 /* -------------------------------------------------------------- drums --- */
 typedef struct {
@@ -481,6 +524,138 @@ static void take_queue(void)
     }
 }
 
+
+/* ------------------------------------------------------------ effects --- */
+/* The synth's bus runs through a stereo chorus, then a tempo-synced ping-pong delay (kept at half rate: darker repeats,
+ * half the RAM), then a 4-line feedback-delay-network reverb that the delay feeds too. The drums stay dry. */
+#define CH_N 2048u                       /* chorus lines (46 ms) */
+#define DL_N 32768u                      /* delay lines at half rate: 1.48 s */
+#define RV_LINES 4
+static const uint16_t RV_LEN[RV_LINES] = {2203, 2797, 3307, 3911};   /* (75 .. 89 ms: a hall's first reflections) */
+#define RV_MAXLEN 3968u
+static const uint16_t AP_LEN[4] = {142, 107, 379, 277};
+static float ch_buf[2][CH_N] PLAT_POOL;
+static int16_t dl_buf[2][DL_N] PLAT_POOL;
+static float rv_buf[RV_LINES][RV_MAXLEN] PLAT_POOL;
+static float ap_buf[4][384] PLAT_POOL;
+static uint32_t ch_w, dl_w, rv_w, ap_w[4];
+static float ch_ph, dl_lp[2], dl_out[2], dl_prev[2], dl_in_acc, rv_lp[RV_LINES], rv_mod_ph;
+static uint8_t dl_half;
+static const float DL_DIV[NDLY_DIV] = {1.0f, 4.0f / 3.0f, 2.0f, 3.0f, 4.0f, 8.0f / 3.0f, 6.0f, 8.0f};   /* in 16ths */
+
+static inline float frac_read(const float *b, uint32_t n, uint32_t w, float d)   /* d samples behind w */
+{
+    float p = (float)w - d;
+    int32_t i;
+    float u;
+    if (p < 0.0f)
+        p += (float)n;
+    i = (int32_t)p;
+    u = p - (float)i;
+    return b[(uint32_t)i % n] + (b[(uint32_t)(i + 1) % n] - b[(uint32_t)i % n]) * u;
+}
+
+typedef struct {
+    float ch_mix, ch_d0, ch_d1, dl_mix, dl_fb, dl_damp, rv_mix, rv_g[RV_LINES], rv_damp;
+    uint32_t dl_len;
+} fxc_t;
+
+static void fx_coefs(fxc_t *c)
+{
+    float sixteenth = LOOM_SR * 60.0f / (float)(loom_song.tempo ? loom_song.tempo : 120) / 4.0f, len, t60;
+    int i;
+    c->ch_mix = u7(eff[P_CHORUS]);
+    c->dl_mix = u7(eff[P_DLY_MIX]) * 0.8f;
+    c->dl_fb = u7(eff[P_DLY_FB]) * 0.92f;
+    c->dl_damp = 0.25f + 0.6f * u7(eff[P_REV_TONE]);
+    len = sixteenth * DL_DIV[(uint32_t)eff[P_DLY_TIME] % NDLY_DIV] * 0.5f;
+    while (len > (float)(DL_N - 4u))     /* (too slow a tempo: half the time) */
+        len *= 0.5f;
+    c->dl_len = (uint32_t)len;
+    c->rv_mix = u7(eff[P_REV_MIX]);
+    t60 = 0.8f * fm_exp2f(u7(eff[P_REV_SIZE]) * 5.2f);  /* 0.8 s .. 30 s */
+    for (i = 0; i < RV_LINES; i++)
+        c->rv_g[i] = fm_exp2f(-9.9657843f * (float)RV_LEN[i] / (LOOM_SR * t60));   /* 10^(-3 len / (sr t60)) */
+    c->rv_damp = 0.12f + 0.83f * u7(eff[P_REV_TONE]);
+    {                                    /* the chorus's sweep, once a block */
+        float m = fm_sinf(6.2831853f * ch_ph), m2 = fm_cosf(6.2831853f * ch_ph * 1.0f + 1.3f);
+        c->ch_d0 = 530.0f + 220.0f * c->ch_mix * m;
+        c->ch_d1 = 600.0f + 220.0f * c->ch_mix * m2;
+        ch_ph += 0.23f * (float)SUB * INV_SR;
+        if (ch_ph >= 1.0f)
+            ch_ph -= 1.0f;
+    }
+}
+
+static void fx_sample(const fxc_t *c, float *l, float *r)
+{
+    float x = *l, y = *r, in, wl, wr;
+    int i;
+    if (c->ch_mix > 0.0f) {              /* chorus */
+        ch_buf[0][ch_w] = x;
+        ch_buf[1][ch_w] = y;
+        wl = frac_read(ch_buf[0], CH_N, ch_w, c->ch_d0);
+        wr = frac_read(ch_buf[1], CH_N, ch_w, c->ch_d1);
+        ch_w = (ch_w + 1u) & (CH_N - 1u);
+        x = x * (1.0f - 0.35f * c->ch_mix) + wr * 0.7f * c->ch_mix;   /* (crossed: wider) */
+        y = y * (1.0f - 0.35f * c->ch_mix) + wl * 0.7f * c->ch_mix;
+    }
+    wl = wr = 0.0f;
+    if (c->dl_mix > 0.0f) {   /* ping-pong delay, at half rate */
+        dl_in_acc += (x + y) * 0.25f;
+        if (dl_half ^= 1u) {
+            dl_prev[0] = dl_out[0];
+            dl_prev[1] = dl_out[1];
+        } else {
+            uint32_t rd = (dl_w + DL_N - c->dl_len) & (DL_N - 1u);
+            float o0 = (float)dl_buf[0][rd] * (1.0f / 16384.0f), o1 = (float)dl_buf[1][rd] * (1.0f / 16384.0f);
+            float f0 = dl_in_acc + o1 * c->dl_fb, f1 = o0;
+            dl_lp[0] += (f0 - dl_lp[0]) * c->dl_damp;
+            dl_lp[1] += (f1 - dl_lp[1]) * c->dl_damp;
+            dl_buf[0][dl_w] = (int16_t)(fm_clampf(dl_lp[0], -1.99f, 1.99f) * 16384.0f);
+            dl_buf[1][dl_w] = (int16_t)(fm_clampf(dl_lp[1], -1.99f, 1.99f) * 16384.0f);
+            dl_w = (dl_w + 1u) & (DL_N - 1u);
+            dl_in_acc = 0.0f;
+            dl_out[0] = fm_fabsf(o0) < 1e-5f ? 0.0f : o0;
+            dl_out[1] = fm_fabsf(o1) < 1e-5f ? 0.0f : o1;
+        }
+        wl = dl_half ? dl_out[0] : (dl_prev[0] + dl_out[0]) * 0.5f;
+        wr = dl_half ? dl_out[1] : (dl_prev[1] + dl_out[1]) * 0.5f;
+        wl *= c->dl_mix;
+        wr *= c->dl_mix;
+    }
+    if (c->rv_mix > 0.0f) {              /* reverb: diffused, then 4 lines through a Householder matrix */
+        float d[RV_LINES], sum = 0.0f, mod;
+        in = (x + y + wl + wr) * 0.25f;
+        for (i = 0; i < 4; i++) {        /* allpass diffusers */
+            float *b = ap_buf[i], v = b[ap_w[i]], u = in + v * 0.62f;
+            b[ap_w[i]] = u;
+            in = v - u * 0.62f;
+            if (++ap_w[i] >= AP_LEN[i])
+                ap_w[i] = 0;
+        }
+        rv_mod_ph += 0.6f * INV_SR;      /* a slow wobble on two lines: no metallic ring */
+        if (rv_mod_ph >= 1.0f)
+            rv_mod_ph -= 1.0f;
+        mod = 6.0f * fm_sin_pi(2.0f * rv_mod_ph - 1.0f);
+        for (i = 0; i < RV_LINES; i++) {
+            float dd = (float)RV_LEN[i] + (i == 0 ? mod : i == 2 ? -mod : 0.0f);
+            d[i] = frac_read(rv_buf[i], RV_MAXLEN, rv_w, dd);
+            rv_lp[i] += (d[i] - rv_lp[i]) * c->rv_damp;
+            d[i] = rv_lp[i] * c->rv_g[i];
+            sum += d[i];
+        }
+        sum *= 0.5f;
+        for (i = 0; i < RV_LINES; i++)
+            rv_buf[i][rv_w] = d[i] - sum + in;
+        rv_w = rv_w + 1u >= RV_MAXLEN ? 0u : rv_w + 1u;
+        x += (rv_lp[0] + rv_lp[2] - rv_lp[1] * 0.3f) * c->rv_mix * 0.7f;
+        y += (rv_lp[1] + rv_lp[3] - rv_lp[0] * 0.3f) * c->rv_mix * 0.7f;
+    }
+    *l = x + wl;
+    *r = y + wr;
+}
+
 static float lfo_tick(float dt)          /* the LFO, once a sub-block */
 {
     float r = 0.05f * fm_exp2f(u7(eff[P_L_RATE]) * 9.0f), prev = lfo_ph, v;
@@ -503,8 +678,9 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     int v;
     envc_t ac, fc;
     float a_lvl, b_lvl, sub_lvl, noise_lvl, drive, res_k, f_env, cutoff_oct, b_ratio, glide_c;
-    float a_amt, b_amt, a_pos0, b_pos0, depth;
+    float a_amt, b_amt, a_pos0, b_pos0, depth, drift;
     int a_t, b_t, a_w, b_w, ftype, dest;
+    fxc_t fxc;
     take_queue();
     for (k = 0; k < NPARAM; k++)
         eff[k] = lock_on[k] ? lock_v[k] : loom_p[k];
@@ -521,7 +697,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     a_lvl = u7(eff[P_A_LVL]);
     b_lvl = u7(eff[P_B_LVL]);
     sub_lvl = u7(eff[P_SUB]);
-    noise_lvl = u7(eff[P_NOISE]) * 0.5f;
+    noise_lvl = u7(eff[P_NOISE]) * u7(eff[P_NOISE]) * 1.6f;   /* (a curve: a touch of air low down, a wall at the top) */
     drive = 1.0f + u7(eff[P_DRIVE]) * 6.0f;
     res_k = 2.0f - 1.96f * u7(eff[P_RES]);
     f_env = (float)eff[P_F_ENV] / 64.0f * 6.0f;          /* +-6 octaves at full */
@@ -531,6 +707,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     ftype = eff[P_F_TYPE];
     dest = eff[P_L_DEST];
     depth = u7(eff[P_L_DEPTH]);
+    drift = u7(eff[P_DRIFT]) * u7(eff[P_DRIFT]) * 0.35f;   /* up to a third of a semitone, wandering */
 
     for (j = 0; j < n; j += SUB) {
         uint32_t m = n - j < SUB ? n - j : SUB;
@@ -545,6 +722,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
             lfo_oct = lfo * 4.0f;
         if (dest == LD_PITCH)
             lfo_semi = lfo * 12.0f;
+        fx_coefs(&fxc);
         loom_tr.pos_a = pa;
         loom_tr.pos_b = pb;
         for (i = j; i < j + m; i++) {
@@ -561,7 +739,13 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                 x->hz = x->hz_target + (x->hz - x->hz_target) * fm_powf(glide_c, (float)m);
             else
                 x->hz = x->hz_target;
-            pitch = lfo_semi != 0.0f ? fm_exp2f(lfo_semi / 12.0f) : 1.0f;
+            if (drift > 0.0f) {          /* a slow random walk, its own for each voice */
+                x->drift_v += (noise() * 0.004f - x->drift_v * 0.002f);
+                x->drift += x->drift_v * 0.01f;
+                x->drift = fm_clampf(x->drift, -1.0f, 1.0f);
+            }
+            pitch = (lfo_semi != 0.0f || drift > 0.0f || bend_semi != 0.0f)
+                        ? fm_exp2f((lfo_semi + bend_semi + x->drift * drift) / 12.0f) : 1.0f;
             hza = x->hz * pitch;
             hzb = hza * b_ratio;
             inca = hza * INV_SR;
@@ -598,8 +782,11 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
             int q;
             for (q = 0; q < NDRUM; q++)
                 d += drum_sample(q);
-            l = (float)lr[2 * i] * (1.0f / 8388607.0f) + d * 0.65f;
-            r = (float)lr[2 * i + 1] * (1.0f / 8388607.0f) + d * 0.65f;
+            l = (float)lr[2 * i] * (1.0f / 8388607.0f);
+            r = (float)lr[2 * i + 1] * (1.0f / 8388607.0f);
+            fx_sample(&fxc, &l, &r);
+            l += d * 0.65f;
+            r += d * 0.65f;
             dc_l += (l - dc_l) * 0.0005f;    /* (a slow DC blocker) */
             dc_r += (r - dc_r) * 0.0005f;
             l = fm_tanhf((l - dc_l) * 1.1f);
@@ -617,3 +804,5 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     }
     loom_tr.lfo_out = lfo_val;
 }
+
+void eng_isr_drum(int d, int vel) { drum_hit(d & 3, (float)(vel ? vel : 100) / 127.0f); }
