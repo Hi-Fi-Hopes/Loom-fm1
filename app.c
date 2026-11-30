@@ -1014,7 +1014,7 @@ void app_input_only(void) { input(); }
 typedef struct { uint16_t amb, hi; } hue_t;
 #define HUE(r, g, b) {RGB((r) * 3 / 4, (g) * 3 / 4, (b) * 3 / 4), RGB(r, g, b)}
 static const hue_t PG_HUE[NPAGE] = {
-    HUE(90, 210, 255), HUE(90, 210, 255), HUE(110, 230, 220), HUE(110, 230, 220),   /* OSC A, B, MIX, SUB NOISE */
+    HUE(70, 235, 190), HUE(255, 120, 200), HUE(110, 200, 255), HUE(240, 240, 130),  /* OSC A, B, MIX, SUB NOISE */
     HUE(255, 160, 70),                                                               /* FILTER */
     HUE(130, 235, 120), HUE(190, 235, 90),                                           /* AMP ENV, FILTER ENV */
     HUE(200, 130, 255),                                                              /* LFO */
@@ -1027,6 +1027,16 @@ static const uint16_t TRK_COL[NTRK] = {RGB(90, 210, 255), RGB(255, 100, 100), RG
 static const uint16_t BANK_COL[NBANK] = {RGB(120, 170, 255), RGB(150, 230, 255), RGB(160, 130, 255),
                                          RGB(220, 120, 255), RGB(255, 190, 100), RGB(255, 230, 120),
                                          RGB(255, 130, 170), RGB(150, 220, 160)};
+/* each of KNOB 1-4 its own colour, on the page's cells and bars (and on the Launchkey guide's encoders 4-7) */
+static const uint16_t KNOB_COL[4] = {RGB(90, 200, 255), RGB(255, 110, 200), RGB(255, 210, 80), RGB(120, 235, 140)};
+static int32_t logo(int32_t x, int32_t y)    /* LOOM, a letter to a colour */
+{
+    static const char *const L[4] = {"L", "O", "O", "M"};
+    int i;
+    for (i = 0; i < 4; i++)
+        x = cv_text(x, y, &FONT_B, L[i], KNOB_COL[i]);
+    return x;
+}
 static void hue_page(int pg)
 {
     C_AMB = PG_HUE[(uint32_t)pg % NPAGE].amb;
@@ -1047,7 +1057,7 @@ static void draw_header(void)
         x = cv_text(8, 4, &FONT_B, ui.msg[0], C_WHITE);
         cv_text(x + 8, 4, &FONT_B, ui.msg[1], C_HI);
     } else {
-        x = cv_text(8, 4, &FONT_B, "LOOM", C_HI);
+        x = logo(8, 4);
         t[0] = 0;
         if (loom_tr.song_mode) {
             text_cat(t, "SONG ");
@@ -1203,7 +1213,7 @@ static void draw_bars(void)              /* any page of four numbers: four bars 
             continue;
         h = (loom_p[p] - PI[p].lo) * 66 / (PI[p].hi - PI[p].lo ? PI[p].hi - PI[p].lo : 1);
         cv_rect(16 + k * 56, 30, 40, 66, C_LINE);
-        cv_rect(16 + k * 56, 96 - h, 40, h, k == ui.touched ? C_WHITE : C_HI);
+        cv_rect(16 + k * 56, 96 - h, 40, h, k == ui.touched ? C_WHITE : KNOB_COL[k]);
     }
     cv_text(8, 4, &FONT_S, ui.page == PG_DRUM ? TRK_NAME[ui.track ? ui.track : 1] : PG_NAME[ui.page], C_WHITE);
 }
@@ -1559,10 +1569,11 @@ static void draw_view(void)
     cv_blit(0, 26);
 }
 
-static void cell_kv(int32_t x, int32_t w, const char *k, const char *v, int lit)
+static void cell_kv(int32_t x, int32_t w, const char *k, const char *v, int lit, uint16_t c)
 {
     cv_text(x + 4, 4, &FONT_XS, k, lit ? C_WHITE : C_GRAY);
-    cv_text(x + 4, 18, &FONT_S, v, lit ? C_WHITE : C_HI);
+    cv_text(x + 4, 18, &FONT_S, v, lit ? C_WHITE : c);
+    cv_rect(x + 4, 40, w - 12, 2, c);
     cv_rect(x + w - 1, 4, 1, 34, C_LINE);
 }
 
@@ -1591,7 +1602,7 @@ static void draw_params(void)
             int_text(k == 0 ? song_sel + 1 : k == 1 ? loom_song.slot[song_sel].pat + 1 : k == 2 ? loom_song.slot[song_sel].rep
                                                                                                   : loom_song.song_len, t);
         }
-        cell_kv(k * 60, 60, name, t, lit_ok && ui.touched == k);
+        cell_kv(k * 60, 60, name, t, lit_ok && ui.touched == k, KNOB_COL[k]);
     }
     cv_rect(0, 45, 240, 1, C_LINE);
     cv_blit(0, 132);
