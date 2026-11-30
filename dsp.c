@@ -121,6 +121,7 @@ typedef struct {
     float ic1, ic2;                      /* the filter's state */
     float pan;
     float drift, drift_v;                /* the voice's own slow detune (DRIFT) */
+    uint8_t sus;                         /* let go while the sustain pedal is down: released with the pedal */
 } voice_t;
 
 static voice_t vc[NVOICE];
@@ -204,17 +205,55 @@ found:
             v->amp.lvl = v->fenv.lvl = 0.0f;
         }
         v->amp.stage = v->fenv.stage = ENV_ATK;
+        v->sus = 0;
         v->pan = ((float)best - 2.5f) * 0.08f;   /* (spread across the field) */
     }
 }
+static uint8_t sustain;                  /* the pedal (MIDI CC 64) */
+static float bend_semi;                  /* the pitch bend, semitones (MIDI) */
 static void voice_off(int note)
 {
     int i;
     for (i = 0; i < NVOICE; i++)
         if (vc[i].note == note && vc[i].amp.stage != ENV_IDLE && vc[i].amp.stage != ENV_REL) {
+            if (sustain) {
+                vc[i].sus = 1;
+                continue;
+            }
             vc[i].amp.stage = vc[i].fenv.stage = ENV_REL;
             vc[i].note = -1;
         }
+}
+
+/* MIDI from app_render, in the audio interrupt before eng_render: straight to the voices, not through the UI's queue */
+void eng_isr_note_on(int note, int vel) { voice_on(note & 127, (float)(vel ? vel : 100) / 127.0f, -1); }
+void eng_isr_note_off(int note) { voice_off(note & 127); }
+void eng_isr_bend(int v14) { bend_semi = (float)(v14 - 8192) * (2.0f / 8192.0f); }   /* +-2 semitones */
+void eng_isr_sustain(int on)
+{
+    int i;
+    sustain = (uint8_t)(on != 0);
+    if (!sustain)
+        for (i = 0; i < NVOICE; i++)
+            if (vc[i].sus) {
+                vc[i].sus = 0;
+                if (vc[i].amp.stage != ENV_IDLE) {
+                    vc[i].amp.stage = vc[i].fenv.stage = ENV_REL;
+                    vc[i].note = -1;
+                }
+            }
+}
+void eng_isr_all_off(void)
+{
+    int i;
+    sustain = 0;
+    for (i = 0; i < NVOICE; i++) {
+        vc[i].sus = 0;
+        if (vc[i].amp.stage != ENV_IDLE && vc[i].amp.stage != ENV_REL) {
+            vc[i].amp.stage = vc[i].fenv.stage = ENV_REL;
+            vc[i].note = -1;
+        }
+    }
 }
 
 int eng_voices(void)
@@ -705,7 +744,8 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                 x->drift += x->drift_v * 0.01f;
                 x->drift = fm_clampf(x->drift, -1.0f, 1.0f);
             }
-            pitch = (lfo_semi != 0.0f || drift > 0.0f) ? fm_exp2f((lfo_semi + x->drift * drift) / 12.0f) : 1.0f;
+            pitch = (lfo_semi != 0.0f || drift > 0.0f || bend_semi != 0.0f)
+                        ? fm_exp2f((lfo_semi + bend_semi + x->drift * drift) / 12.0f) : 1.0f;
             hza = x->hz * pitch;
             hzb = hza * b_ratio;
             inca = hza * INV_SR;
@@ -764,3 +804,5 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     }
     loom_tr.lfo_out = lfo_val;
 }
+
+void eng_isr_drum(int d, int vel) { drum_hit(d & 3, (float)(vel ? vel : 100) / 127.0f); }

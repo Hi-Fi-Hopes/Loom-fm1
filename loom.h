@@ -95,6 +95,13 @@ void eng_note_off(int note);
 void eng_drum(int d, int vel);          /* a drum, now */
 void eng_play(int on);                  /* start from step 1 / stop */
 void eng_panic(void);
+/* MIDI, from the audio interrupt only (app_render, before eng_render) */
+void eng_isr_note_on(int note, int vel);
+void eng_isr_note_off(int note);
+void eng_isr_bend(int v14);             /* 0..16383, 8192 = none */
+void eng_isr_sustain(int on);
+void eng_isr_all_off(void);
+void eng_isr_drum(int d, int vel);
 int eng_voices(void);                   /* voices sounding (for tests) */
 /* a voice's single-cycle frame as the screen draws it: table t, position 0..1, warp, amount 0..1; out[n] in -1..1 */
 void eng_frame(int t, float pos, int warp, float amt, float *out, int n);

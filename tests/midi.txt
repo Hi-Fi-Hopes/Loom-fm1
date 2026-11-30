@@ -1,0 +1,93 @@
+# MIDI control (a Launchkey on the TRS jack): the panel on channel 16, the keyboard on channel 1
+wait 900
+# the keyboard: a note plays, sustain holds it past its note off
+midi TRS 90 3C 64
+wait 100
+expect voices 1
+midi TRS B0 40 7F
+midi TRS 80 3C 00
+wait 300
+expect voices 1
+midi TRS B0 40 00
+wait 9000
+expect voices 0
+# panel buttons are notes 0-13 on channel 16: PLAY (10) starts and stops
+midi TRS 9F 0A 7F
+wait 30
+midi TRS 8F 0A 00
+wait 300
+expect playing 1
+midi TRS 9F 0A 7F
+midi TRS 8F 0A 00
+wait 300
+expect playing 0
+# MIDI Start and Stop
+midi TRS FA
+wait 300
+expect playing 1
+midi TRS FC
+wait 300
+expect playing 0
+# SELECT on CC 20, absolute: the first value is only where it is, then two steps on
+expect page 0
+midi TRS BF 14 40
+midi TRS BF 14 42
+wait 50
+expect page 2
+midi TRS BF 14 41
+wait 50
+expect page 1
+# a sound parameter straight on its CC: cutoff (parameter 17) is CC 47
+midi TRS BF 2F 64
+wait 50
+expect cutoff 100
+# program change: preset 6 (slot 5); notes 15 and 14 step on and back
+midi TRS C0 05
+wait 50
+expect preset 5
+midi TRS 9F 0F 7F
+midi TRS 8F 0F 00
+wait 50
+expect preset 6
+midi TRS 9F 0E 7F
+midi TRS 8F 0E 00
+midi TRS 9F 0E 7F
+midi TRS 8F 0E 00
+wait 50
+expect preset 4
+# SEL held (note 1) with the FM-1's black key 2 (key 3 = note 39): the KICK track
+midi TRS 9F 01 7F
+wait 30
+midi TRS 9F 27 7F
+wait 30
+midi TRS 8F 27 00
+midi TRS 8F 01 00
+wait 50
+expect track 1
+# a tap: on and off between two looks still counts (SEL again: back to the synth with black key 1, note 37)
+midi TRS 9F 01 7F
+wait 30
+midi TRS 9F 25 7F
+midi TRS 8F 25 00
+wait 30
+midi TRS 8F 01 00
+wait 50
+expect track 0
+# SEQ (note 9), then white key 2 (key 2 = note 38) puts a step on 2
+midi TRS 9F 09 7F
+midi TRS 8F 09 00
+wait 50
+midi TRS 9F 26 7F
+wait 50
+midi TRS 8F 26 00
+wait 50
+expect s0_1 60
+midi TRS 9F 09 7F
+midi TRS 8F 09 00
+wait 50
+# all notes off
+midi TRS 90 40 64
+wait 50
+midi TRS B0 7B 00
+wait 9000
+expect voices 0

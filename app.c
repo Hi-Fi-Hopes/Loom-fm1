@@ -301,16 +301,130 @@ static int save_all(void)
 _Static_assert(sizeof(pattern_t) * NPATS / 2 <= PLAT_STORE_MAX, "four patterns fit an object");
 
 /* ------------------------------------------------------------ the platform's calls --- */
-static void midi_in(void)
+/* MIDI. Two layers (docs: the Launchkey guide in README.md):
+ *   the panel, on channel 16: every control of the FM-1 but MASTER, so a controller can drive the whole UI
+ *     notes 0-13      the buttons FX SEL ENV LFO EDIT GLO HOME SAVE ARP SEQ PLAY REC OCT- OCT+ (held while held)
+ *     notes 14, 15    the preset before / after
+ *     notes 36-62     the FM-1's 27 keys, as pressed on the panel (steps, SEL and SAVE combinations)
+ *     notes 70-73     kick, snare, hat, perc
+ *     CC 20-26        SELECT, PRESETS, ALGORITHM, KNOB 1-4: absolute values, turned by how far each one moves
+ *     CC 30-85        each sound parameter directly (loom.h order: P_A_WAVE = CC 30 .. P_D3_LVL = CC 85)
+ *   the keyboard, any other channel: notes play the synth (recorded with REC), CC 1 the LFO depth, CC 64 sustain,
+ *     pitch bend +-2 semitones
+ *   any channel: program change = preset 1-128, CC 120 / 123 all notes off, Start / Continue / Stop the transport.
+ * The audio interrupt reads MIDI (app_render); what the UI must do is handed to the main loop through these: */
+#define MIDI_PANEL_CH 15u
+#define MI_CC_ENC 20u
+#define MI_CC_PARAM 30u
+static volatile uint32_t mi_btn, mi_keys;               /* held now */
+static volatile uint8_t mi_btn_n[NB], mi_key_n[NKEYS];  /* presses counted (a tap between two looks still counts) */
+static uint8_t mi_btn_seen[NB], mi_key_seen[NKEYS];
+static volatile uint8_t mi_vel[NKEYS];
+static volatile int32_t mi_enc[NE];                    /* turns counted */
+static int32_t mi_enc_seen[NE];
+static uint8_t mi_abs[NE] = {255, 255, 255, 255, 255, 255, 255};   /* the last absolute value (255: none yet) */
+static volatile int8_t mi_pval[NPARAM];
+static volatile uint8_t mi_pnew[NPARAM];                 /* parameters set by CC, not yet applied */
+static volatile int32_t mi_pc_n, mi_pc;                 /* program changes */
+static int32_t mi_pc_seen;
+static volatile int32_t mi_pstep;                       /* notes 14 / 15 */
+static int32_t mi_pstep_seen;
+static volatile uint32_t mi_tr_n, mi_tr_on;             /* Start / Stop */
+static uint32_t mi_tr_seen;
+static volatile uint32_t mi_rec_head;                   /* notes to record: track << 16 | note << 8 | vel */
+static uint32_t mi_rec_tail, mi_rec_q[32];
+static volatile uint8_t mi_lfo_depth = 255;             /* CC 1 (255: none waiting) */
+static const uint8_t MI_ENC_OF_CC[7] = {EN_SELECT, EN_PRESET, EN_ALGO, EN_K1, EN_K2, EN_K3, EN_K4};
+
+static void mi_record(uint32_t t, uint32_t note, uint32_t vel)
+{
+    uint32_t h = mi_rec_head;
+    if (h - mi_rec_tail >= 32u)
+        return;
+    mi_rec_q[h & 31u] = t << 16 | (note & 127u) << 8 | (vel & 127u);
+    mi_rec_head = h + 1u;
+}
+
+static void midi_panel(uint32_t st, uint32_t d1, uint32_t d2)
+{
+    uint32_t ty = st & 0xF0u;
+    int on = ty == 0x90u && d2;
+    if (ty == 0x90u || ty == 0x80u) {
+        if (d1 < NB) {
+            if (on) {
+                mi_btn |= 1u << d1;
+                mi_btn_n[d1]++;
+            } else {
+                mi_btn &= ~(1u << d1);
+            }
+        } else if (d1 == 14u || d1 == 15u) {
+            if (on)
+                mi_pstep += d1 == 15u ? 1 : -1;
+        } else if (d1 >= 36u && d1 < 36u + NKEYS) {
+            uint32_t k = d1 - 36u;
+            if (on) {
+                mi_vel[k] = (uint8_t)d2;
+                mi_keys |= 1u << k;
+                mi_key_n[k]++;
+            } else {
+                mi_keys &= ~(1u << k);
+            }
+        } else if (d1 >= 70u && d1 < 70u + NDRUM && on) {
+            eng_isr_drum((int)(d1 - 70u), (int)d2);
+            mi_record(1u + d1 - 70u, 60u, d2);
+        }
+    } else if (ty == 0xB0u) {
+        if (d1 >= MI_CC_ENC && d1 < MI_CC_ENC + 7u) {
+            uint32_t e = MI_ENC_OF_CC[d1 - MI_CC_ENC];
+            if (mi_abs[e] != 255u)
+                mi_enc[e] += (int32_t)d2 - (int32_t)mi_abs[e];
+            mi_abs[e] = (uint8_t)d2;
+        } else if (d1 >= MI_CC_PARAM && d1 < MI_CC_PARAM + NPARAM) {
+            uint32_t p = d1 - MI_CC_PARAM;
+            mi_pval[p] = (int8_t)(PI[p].lo + ((int32_t)d2 * (PI[p].hi - PI[p].lo) + 63) / 127);
+            mi_pnew[p] = 1u;
+        }
+    }
+}
+
+static void midi_in(void)                /* the audio interrupt, before the engine */
 {
     uint32_t pkt;
     int port;
     while (plat_midi_in(&pkt, &port)) {
-        uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = pkt >> 24;
-        if ((st & 0xF0u) == 0x90u && d2)
-            eng_note_on((int)d1, (int)d2);
-        else if ((st & 0xF0u) == 0x80u || (st & 0xF0u) == 0x90u)
-            eng_note_off((int)d1);
+        uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = (pkt >> 24) & 0x7Fu, ty = st & 0xF0u;
+        if (st == 0xFAu || st == 0xFBu || st == 0xFCu) {   /* Start, Continue, Stop */
+            mi_tr_on = st != 0xFCu;
+            mi_tr_n++;
+            continue;
+        }
+        if (st >= 0xF0u || !(st & 0x80u))
+            continue;
+        if (ty == 0xC0u) {               /* program change: the preset, from any channel */
+            mi_pc = (int32_t)d1;
+            mi_pc_n++;
+            continue;
+        }
+        if (ty == 0xB0u && (d1 == 120u || d1 == 123u)) {
+            eng_isr_all_off();
+            continue;
+        }
+        if ((st & 0x0Fu) == MIDI_PANEL_CH) {
+            midi_panel(st, d1, d2);
+            continue;
+        }
+        if (ty == 0x90u && d2) {         /* the keyboard */
+            eng_isr_note_on((int)d1, (int)d2);
+            mi_record(0u, d1, d2);
+        } else if (ty == 0x80u || ty == 0x90u) {
+            eng_isr_note_off((int)d1);
+        } else if (ty == 0xE0u) {
+            eng_isr_bend((int)(d1 | d2 << 7));
+        } else if (ty == 0xB0u && d1 == 64u) {
+            eng_isr_sustain(d2 >= 64u);
+        } else if (ty == 0xB0u && d1 == 1u) {
+            mi_lfo_depth = (uint8_t)d2;
+        }
     }
 }
 
@@ -723,12 +837,68 @@ static void button(int b)
     ui.redraw |= 15;
 }
 
+static void midi_apply(void)            /* what MIDI asked of the UI since the last look (midi_in) */
+{
+    uint32_t k;
+    int32_t n;
+    for (k = 0; k < NPARAM; k++)         /* sound parameters set by CC */
+        if (mi_pnew[k]) {
+            mi_pnew[k] = 0;
+            if (ui.held_step >= 0) {     /* a step held: lock it there */
+                step_t *x = &cur_pat()->s[ui.track][ui.held_step];
+                int v = x->lid[0] == k + 1 ? x->lval[0] : x->lid[1] == k + 1 ? x->lval[1] : loom_p[k];
+                lock_turn((int)k, mi_pval[k] - v);
+            } else
+                param_turn((int)k, mi_pval[k] - loom_p[k]);
+        }
+    if (mi_lfo_depth != 255u) {
+        param_turn(P_L_DEPTH, mi_lfo_depth - loom_p[P_L_DEPTH]);
+        mi_lfo_depth = 255u;
+    }
+    if ((n = mi_pc_n) != mi_pc_seen) {   /* program change */
+        mi_pc_seen = n;
+        preset_recall(mi_pc);
+    }
+    if ((n = mi_pstep) != mi_pstep_seen) {
+        int d = n - mi_pstep_seen;
+        mi_pstep_seen = n;
+        preset_recall(((ui.preset + d) % NPRESET + NPRESET) % NPRESET);
+    }
+    if ((k = mi_tr_n) != mi_tr_seen) {   /* Start / Stop */
+        mi_tr_seen = k;
+        if ((int)mi_tr_on != (int)loom_tr.playing)
+            eng_play((int)mi_tr_on);
+        ui.redraw |= 15;
+    }
+    while (mi_rec_tail != mi_rec_head) { /* the keyboard's and the drum notes' takes, with REC on */
+        uint32_t x = mi_rec_q[mi_rec_tail & 31u];
+        mi_rec_tail++;
+        if (ui.rec && loom_tr.playing && (x >> 16 != 0u || ui.track == 0))
+            record((int)(x >> 16), (int)(x >> 8 & 127u), (int)(x & 127u));
+    }
+}
+
 static void input(void)
 {
-    uint32_t keys, btn = plat_buttons(), k;
+    uint32_t keys, btn = plat_buttons() | mi_btn, k, from_midi;
     int32_t e;
+    for (k = 0; k < NB; k++)             /* a MIDI press since the last look: down now, at least for this look */
+        if (mi_btn_n[k] != mi_btn_seen[k]) {
+            mi_btn_seen[k] = mi_btn_n[k];
+            if (!(ui.btn >> k & 1u))
+                btn |= 1u << k;
+        }
     touch_poll();
     keys = touch_keys();
+    from_midi = mi_keys & ~keys;
+    for (k = 0; k < NKEYS; k++)
+        if (mi_key_n[k] != mi_key_seen[k]) {
+            mi_key_seen[k] = mi_key_n[k];
+            if (!(ui.keys >> k & 1u) && !(keys >> k & 1u))
+                from_midi |= 1u << k;
+        }
+    keys |= from_midi;
+    midi_apply();
     for (k = 0; k < NB; k++) {           /* buttons first: SEL's state is the keys' */
         uint32_t bit = 1u << k;
         if ((btn & bit) && !(ui.btn & bit)) {
@@ -751,13 +921,16 @@ static void input(void)
     for (k = 0; k < NKEYS; k++) {
         uint32_t bit = 1u << k;
         if ((keys & bit) && !(ui.keys & bit))
-            key_down(k, touch_vel(k));
+            key_down(k, from_midi >> k & 1u ? mi_vel[k] : touch_vel(k));
         else if (!(keys & bit) && (ui.keys & bit))
             key_up(k);
     }
     ui.keys = keys;
     for (k = 0; k < NE; k++) {
-        if ((e = plat_enc((int)k)) == 0)
+        int32_t m = mi_enc[k];
+        e = plat_enc((int)k) + (m - mi_enc_seen[k]);
+        mi_enc_seen[k] = m;
+        if (e == 0)
             continue;
         if (k == EN_SELECT) {
             if (ui.held_step >= 0 && ui.track == 0) {   /* the held step's note */
@@ -771,7 +944,9 @@ static void input(void)
                 app_say("NOTE", t);
                 ui.redraw |= 8;
             } else {
-                set_page(ui.page + (e > 0 ? 1 : -1));
+                int i;
+                for (i = 0; i < (e > 0 ? e : -e) && i < 16; i++)   /* (a MIDI knob moves several at once) */
+                    set_page(ui.page + (e > 0 ? 1 : -1));
             }
         } else if (k == EN_ALGO && (ui.btn >> B_SEL & 1u)) {     /* SEL held: a bank at a time */
             ui.sel_used = 1;
@@ -834,10 +1009,39 @@ static void input(void)
 void app_input_only(void) { input(); }
 
 /* ------------------------------------------------------------ drawing --- */
+/* Colour: each part of the sound has its own (the two brightest steps of the palette: values and curves), each
+ * track and each preset bank too; greys stay for structure */
+typedef struct { uint16_t amb, hi; } hue_t;
+#define HUE(r, g, b) {RGB((r) * 3 / 4, (g) * 3 / 4, (b) * 3 / 4), RGB(r, g, b)}
+static const hue_t PG_HUE[NPAGE] = {
+    HUE(90, 210, 255), HUE(90, 210, 255), HUE(110, 230, 220), HUE(110, 230, 220),   /* OSC A, B, MIX, SUB NOISE */
+    HUE(255, 160, 70),                                                               /* FILTER */
+    HUE(130, 235, 120), HUE(190, 235, 90),                                           /* AMP ENV, FILTER ENV */
+    HUE(200, 130, 255),                                                              /* LFO */
+    HUE(120, 150, 255), HUE(170, 140, 255),                                          /* DELAY, REVERB */
+    HUE(255, 110, 110),                                                              /* DRUM */
+    HUE(255, 215, 90), HUE(255, 190, 120),                                           /* PATTERN, SONG */
+};
+static const uint16_t TRK_COL[NTRK] = {RGB(90, 210, 255), RGB(255, 100, 100), RGB(255, 165, 70), RGB(255, 225, 90),
+                                       RGB(140, 235, 130)};
+static const uint16_t BANK_COL[NBANK] = {RGB(120, 170, 255), RGB(150, 230, 255), RGB(160, 130, 255),
+                                         RGB(220, 120, 255), RGB(255, 190, 100), RGB(255, 230, 120),
+                                         RGB(255, 130, 170), RGB(150, 220, 160)};
+static void hue_page(int pg)
+{
+    C_AMB = PG_HUE[(uint32_t)pg % NPAGE].amb;
+    C_HI = PG_HUE[(uint32_t)pg % NPAGE].hi;
+}
+static int strip_shown(void)             /* the tracks and steps: only while playing or sequencing */
+{
+    return loom_tr.playing || ui.step_mode || ui.held_step >= 0 || ui.page == PG_PATTERN || ui.page == PG_SONG;
+}
+
 static void draw_header(void)
 {
     char t[24];
     int32_t x;
+    hue_page(ui.page);
     cv_begin(240, 26, C_BLACK);
     if (plat_ms() < ui.msg_until) {
         x = cv_text(8, 4, &FONT_B, ui.msg[0], C_WHITE);
@@ -863,9 +1067,9 @@ static void draw_header(void)
             text_cat(n, preset_get(ui.preset)->name);
             if (ui.preset_edited)
                 text_cat(n, "*");
-            cv_text(x + 8, 8, &FONT_XS, n, C_AMB);
+            cv_text(x + 8, 8, &FONT_XS, n, BANK_COL[ui.preset / 16]);
         } else {
-            cv_text(x + 8, 8, &FONT_XS, TRK_NAME[ui.track], C_AMB);
+            cv_text(x + 8, 8, &FONT_XS, TRK_NAME[ui.track], TRK_COL[ui.track]);
         }
         int_text(loom_song.tempo, t);
         text_cat(t, " BPM");
@@ -1269,9 +1473,10 @@ static void draw_ambient_band(int32_t y0)    /* rows y0 .. y0+119 of the ambient
     int f, t;
     uint32_t i;
     col[0] = C_WHITE;
-    col[1] = C_HI;
-    col[2] = C_AMB;
-    col[3] = C_DIM;
+    col[1] = BANK_COL[ui.preset / 16];
+    col[2] = RGB(200, 110, 255);
+    col[3] = RGB(60, 90, 160);
+    hue_page(PG_OSC_A);
     cv_begin(240, 120, C_BLACK);
     if (flash[0]) {                                    /* the hat: the corners */
         cv_rect(0, 0 - y0, 18, 3, C_WHITE), cv_rect(222, 0 - y0, 18, 3, C_WHITE);
@@ -1339,6 +1544,7 @@ static void draw_view(void)
         cv_blit(0, 120);
         return;
     }
+    hue_page(pop_on() && page_of(ui.pop_p) >= 0 ? page_of(ui.pop_p) : ui.page);
     cv_begin(240, 106, C_BLACK);
     if (ui.visual == VIS_SCOPE)
         draw_scope();
@@ -1365,6 +1571,7 @@ static void draw_params(void)
     char t[16];
     int k;
     int lit_ok = ui.touched >= 0 && plat_ms() - ui.touched_at < 600u;
+    hue_page(ui.page);
     cv_begin(240, 46, C_BLACK);
     for (k = 0; k < 4; k++) {
         int p = page_param(k);
@@ -1394,15 +1601,30 @@ static void draw_steps(void)
 {
     const pattern_t *pt = cur_pat();
     int s, t;
-    char n[8];
+    char n[8], n2[20];
     cv_begin(240, 62, C_BLACK);
+    if (!strip_shown()) {                /* nothing sequenced now: the sound, large, in its bank's colour */
+        const char *nm = ui.track ? TRK_NAME[ui.track] : preset_get(ui.preset)->name;
+        uint16_t c = ui.track ? TRK_COL[ui.track] : BANK_COL[ui.preset / 16];
+        int v, nv = eng_voices();
+        cv_rect(0, 0, 240, 1, C_LINE);
+        if (!ui.track) {
+            preset_title(ui.preset, n2);
+            cv_text(8, 8, &FONT_XS, n2, C_GRAY);
+        }
+        cv_text(8, 24, &FONT_M, nm, c);
+        for (v = 0; v < NVOICE; v++)     /* the voices sounding */
+            cv_rect(232 - (NVOICE - v) * 10, 12, 7, 7, v < nv ? c : C_LINE);
+        cv_blit(0, 178);
+        return;
+    }
     if (loom_tr.song_mode && loom_tr.playing)   /* the song playing: its map over the track tabs */
         song_map(2, 16);
     else
     for (t = 0; t < NTRK; t++) {         /* the tracks: the one picked lit, the muted dark */
         int32_t x = 2 + t * 48;
         int muted = loom_song.mute >> t & 1u;
-        uint16_t c = t == ui.track ? C_HI : C_LINE;
+        uint16_t c = t == ui.track ? TRK_COL[t] : C_LINE;
         cv_rect(x, 2, 44, 16, c);
         cv_text(x + 10, 4, &FONT_XS, TRK_SHORT[t], t == ui.track ? C_BLACK : muted ? C_DIM : C_WHITE);
         if (muted)
@@ -1412,7 +1634,7 @@ static void draw_steps(void)
         const step_t *x = &pt->s[ui.track][s];
         int32_t cx = s * 15, cy = 24;
         int play = loom_tr.playing && loom_tr.step == s && loom_tr.pat == loom_tr.next_pat;
-        uint16_t c = s >= pt->len ? C_BLACK : x->note ? C_HI : (s % 4 == 0 ? C_DIM : C_LINE);
+        uint16_t c = s >= pt->len ? C_BLACK : x->note ? TRK_COL[ui.track] : (s % 4 == 0 ? C_DIM : C_LINE);
         if (s == ui.held_step)
             c = C_WHITE;
         cv_rect(cx + 1, cy, 13, 22, c);
@@ -1440,12 +1662,75 @@ void app_ui_init(void)
     ui.redraw = 15;
 }
 
+/* the start: threads weave in from the edges and the name comes up through them (about two seconds; a key or button
+ * skips it) */
+#define INTRO_MS 2400u
+static uint32_t intro_at;
+static uint8_t intro_done;
+static void draw_intro_band(int32_t y0, uint32_t ms)
+{
+    static const uint16_t TC[8] = {RGB(90, 210, 255), RGB(160, 130, 255), RGB(255, 130, 170), RGB(255, 190, 100),
+                                   RGB(130, 235, 120), RGB(120, 170, 255), RGB(220, 120, 255), RGB(255, 230, 120)};
+    float t = (float)ms * 0.001f, gather = fm_clampf((t - 0.3f) / 1.3f, 0.0f, 1.0f);
+    int th;
+    cv_begin(240, 120, C_BLACK);
+    for (th = 0; th < 8; th++) {         /* eight threads, each a moving sine that draws in to the middle */
+        float amp = 70.0f * (1.0f - gather) + 6.0f, ph = t * (1.3f + 0.17f * (float)th) + (float)th * 0.8f;
+        float yc = 120.0f + ((float)th - 3.5f) * 26.0f * (1.0f - gather);
+        int32_t x, px = 0, py = 0, reach = (int32_t)(fm_clampf(t / 0.5f, 0.0f, 1.0f) * 240.0f);
+        for (x = 0; x <= reach; x += 4) {
+            int32_t y = (int32_t)(yc + amp * fm_sinf((float)x * 0.026f * (1.0f + 0.1f * (float)th) + ph)) - y0;
+            if (x)
+                cv_line(px, py, x, y, TC[th]);
+            px = x;
+            py = y;
+        }
+    }
+    if (t > 1.2f && y0 == 120) {         /* the name, under the knot */
+        uint16_t c = t > 1.6f ? C_WHITE : C_GRAY;
+        int32_t w = text_w(&FONT_L, "LOOM");
+        cv_text(120 - w / 2, 150 - y0, &FONT_L, "LOOM", c);
+        if (t > 1.7f)
+            cv_text(120 - text_w(&FONT_XS, "WAVETABLE GROOVEBOX") / 2, 190 - y0, &FONT_XS, "WAVETABLE GROOVEBOX", C_GRAY);
+    }
+}
+static int intro_frame(uint32_t now)     /* 1 while the intro has the screen */
+{
+    uint32_t ms;
+    if (intro_done)
+        return 0;
+    if (!intro_at)
+        intro_at = now ? now : 1u;
+    ms = now - intro_at;
+    if (ms >= INTRO_MS || ui.keys || ui.btn) {
+        intro_done = 1;
+        lcd_fill(0, 0, 240, 240, C_BLACK);
+        ui.redraw = 15;
+        return 0;
+    }
+    draw_intro_band(0, ms);
+    cv_blit(0, 0);
+    draw_intro_band(120, ms);
+    cv_blit(0, 120);
+    return 1;
+}
+
 void app_frame(void)
 {
     uint32_t now = plat_ms();
     static uint32_t flash_seen, lit_until;
     input();
     ann_tick(now);
+    if (intro_frame(now))
+        return;
+    {                                    /* the strip comes and goes; while hidden, it shows the voices */
+        static int was_shown = -1, was_voices = -1;
+        int sh = strip_shown(), nv = eng_voices();
+        if (sh != was_shown || (!sh && nv != was_voices))
+            ui.redraw |= 8;
+        was_shown = sh;
+        was_voices = nv;
+    }
     if (ui.msg_until && now >= ui.msg_until) {
         ui.msg_until = 0;
         ui.redraw |= 1;
