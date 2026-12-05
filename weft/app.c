@@ -440,11 +440,9 @@ static void midi_ctl(uint32_t st, uint32_t d1, uint32_t d2)
         }
     } else if (ty == 0xB0u && d1 >= MI_ENC_CC && d1 < MI_ENC_CC + 8u) {
         uint32_t e = d1 - MI_ENC_CC;
-        /* relative (64 = none) until the values show the encoder is absolute: one far from 64, or a run one apart
-         * (65 66, where a relative encoder repeats 65 65). The message that shows it moves nothing */
-        if (!mi_enc_abs[e] && (d2 < 40u || d2 > 88u
-                               || (mi_enc_last[e] != 255u && mi_enc_last[e] != 64u && d2 != 64u
-                                   && (d2 == mi_enc_last[e] + 1u || d2 + 1u == mi_enc_last[e])))) {
+        /* relative (64 = none, the Launchkey's: 65.. up, ..63 down, further from 64 when turned faster) until a
+         * value far from 64 shows the encoder is absolute. The message that shows it moves nothing */
+        if (!mi_enc_abs[e] && (d2 < 40u || d2 > 88u)) {
             mi_enc_abs[e] = 1;
             mi_enc_last[e] = (uint8_t)d2;
             return;
@@ -580,11 +578,11 @@ static void cell_turn(int k, int e, int from_midi)
     if (p < 0)
         return;
     range = PI[p].hi - PI[p].lo;
-    if (from_midi && range < 24) {       /* a list: four of the controller's steps for one */
+    if (from_midi && range < 24) {       /* a list: two of the controller's steps for one */
         turn_rest[k] += e;
-        step = turn_rest[k] / 4;
-        turn_rest[k] -= step * 4;
-    } else if (!from_midi && range > 40 && (e > 1 || e < -1)) {
+        step = turn_rest[k] / 2;
+        turn_rest[k] -= step * 2;
+    } else if (range > 40 && (e > 1 || e < -1)) {
         step = e * 2;                    /* (the panel's knobs turned fast) */
     }
     ui.touched = k;
@@ -705,6 +703,128 @@ static void pad_lights(void)             /* the controller's pads: the module sh
     ui.lights_link = link;
 }
 
+/* The Launchkey's screen: each encoder's name and value on this page, and the page and preset as the stationary
+ * display, by Novation's display SysEx (Launchkey MK4 programmer's reference: F0 00 20 29 02 13, 04 = configure a
+ * display, 06 = its text; targets 15h..1Ch are the displays of the encoders that send CC 21..28, 20h the stationary
+ * one). Sent only when a text changes, a few messages a frame, while someone listens on USB. */
+#define LK_TEXT 17
+#define SX_Q 1024u
+static uint8_t sx_q[SX_Q];
+static uint32_t sx_head, sx_tail;
+static char lk_sent[10][2][LK_TEXT];     /* what each display shows: encoders 0..7, 8 the stationary */
+static uint16_t lk_conf;                 /* displays configured since this link came up (bit per display) */
+static uint32_t lk_link = 0xFFFFFFFFu;
+static int lk_page = -1;                 /* the page the encoders' texts were last sent for */
+
+static int sx_room(void) { return (int)(SX_Q - (sx_head - sx_tail)); }
+static void sx_put(const uint8_t *b, uint32_t n)
+{
+    uint32_t i;
+    for (i = 0; i < n; i++)
+        sx_q[(sx_head + i) & (SX_Q - 1u)] = b[i];
+    sx_head += n;
+}
+static void lk_send(uint32_t cmd, uint32_t target, int field, const char *text)
+{
+    uint8_t b[32] = {0xF0, 0x00, 0x20, 0x29, 0x02, 0x13};
+    uint32_t n = 6;
+    b[n++] = (uint8_t)cmd;
+    b[n++] = (uint8_t)target;
+    if (field >= 0)
+        b[n++] = (uint8_t)field;
+    while (text && *text && n < 30u) {
+        char c = *text++;
+        b[n++] = (uint8_t)(c >= 0x20 && c <= 0x7E ? c : ' ');
+    }
+    b[n++] = 0xF7;
+    if (sx_room() >= (int)n)
+        sx_put(b, n);
+}
+static void sx_drain(void)               /* whole SysEx messages out as USB-MIDI packets (CIN 4 go on, 5..7 the end) */
+{
+    uint32_t room = plat_midi_out_room(TO_USB);
+    while (sx_tail != sx_head && room > 4u) {
+        uint32_t left = sx_head - sx_tail, k, end = 0, pkt = 0;
+        for (k = 0; k < 3u && k < left; k++) {
+            uint8_t c = sx_q[(sx_tail + k) & (SX_Q - 1u)];
+            pkt |= (uint32_t)c << (8u * (k + 1u));
+            if (c == 0xF7) {
+                end = k + 1u;
+                break;
+            }
+        }
+        if (!end && k < 3u)
+            break;                       /* (a message not all queued yet: cannot happen, sx_put puts it whole) */
+        sx_tail += end ? end : 3u;
+        plat_midi_out(pkt | (end ? 4u + end : 4u));
+        room--;
+    }
+}
+static void lk_text(int d, int field, const char *s)   /* the text of display d's field, if it changed */
+{
+    char t[LK_TEXT];
+    int i;
+    for (i = 0; i < LK_TEXT - 1 && s[i]; i++)
+        t[i] = s[i];
+    t[i] = 0;
+    for (i = 0; i < LK_TEXT && lk_sent[d][field][i] == t[i]; i++)
+        if (!t[i])
+            return;                      /* (the same text) */
+    if (sx_room() < 48)
+        return;                          /* (the queue full: next frame) */
+    for (i = 0; i < LK_TEXT; i++)
+        lk_sent[d][field][i] = t[i];
+    lk_send(0x06, d < 8 ? 0x15u + (uint32_t)d : 0x20u, field, t);
+    if (field == 1 && (d == 8 || lk_page == ui.page))   /* a value turned (or a new page): shown now */
+        lk_send(0x04, d < 8 ? 0x15u + (uint32_t)d : 0x20u, 0x7F, 0);
+}
+static void lk_screen(void)
+{
+    const page_t *pg = &PAGES[ui.page];
+    uint32_t link = plat_midi_out_link();
+    char t[24];
+    int k;
+    if (!plat_midi_out_room(TO_USB))
+        return;
+    if (link != lk_link) {               /* a new connection: everything again */
+        lk_link = link;
+        lk_conf = 0;
+        for (k = 0; k < 10; k++)
+            lk_sent[k][0][0] = lk_sent[k][1][0] = (char)0xFF;
+    }
+    for (k = 0; k < 9; k++)              /* each display: two lines, name and value (the encoders' shown as they turn) */
+        if (!(lk_conf >> k & 1u) && sx_room() >= 12) {
+            uint8_t b[10] = {0xF0, 0x00, 0x20, 0x29, 0x02, 0x13, 0x04, 0, 0, 0xF7};
+            b[7] = (uint8_t)(k < 8 ? 0x15 + k : 0x20);
+            b[8] = k < 8 ? 0x61 : 0x01;
+            sx_put(b, sizeof b);
+            lk_conf |= 1u << k;
+        }
+    for (k = 0; k < 8; k++) {
+        int p = pg->p[k];
+        if (p == PX_CPU) {
+            lk_text(k, 0, "LOAD");
+            int_text((int32_t)plat_cpu_pct(), t);
+            text_cat(t, "%");
+            lk_text(k, 1, t);
+        } else if (p < 0) {
+            lk_text(k, 0, pg->title);
+            lk_text(k, 1, "-");
+        } else {
+            lk_text(k, 0, PI[p].name);
+            param_text(p, weft_p[p], t, 0);
+            lk_text(k, 1, t);
+        }
+    }
+    lk_text(8, 0, pg->title);
+    preset_name(ui.preset, t);
+    if (lk_page != ui.page)              /* (a new page: its name on the stationary display, value field forced) */
+        lk_sent[8][1][0] = (char)0xFF;
+    lk_text(8, 1, t);
+    lk_page = ui.page;
+    sx_drain();
+}
+
 static void input(void)
 {
     uint32_t keys, btn = plat_buttons(), k;
@@ -789,6 +909,7 @@ static void input(void)
         plat_lights(lit, keys, dim, 0, 1);
     }
     pad_lights();
+    lk_screen();
 }
 
 void app_input_only(void) { input(); }
