@@ -54,7 +54,7 @@ const padEls = [], encEls = [], encVal = Array(8).fill(64), encLast = Array(8).f
 PADS.forEach(([name, sub, g], i) => {
   const d = document.createElement('div');
   d.className = 'pad'; d.style.background = COL[g];
-  d.innerHTML = `${name}<small>${sub || '&nbsp;'}</small><small>note ${36 + i}</small>`;
+  d.innerHTML = `${name}<small>${sub || '&nbsp;'}</small><small>CC ${36 + i}</small>`;
   document.getElementById(i < 8 ? 'top' : 'bottom').appendChild(d); padEls.push(d);
 });
 for (let i = 0; i < 8; i++) {
@@ -81,13 +81,15 @@ function onMsg(e) {
   const [st, d1, d2] = e.data; const type = st & 0xf0, ch = (st & 0x0f) + 1;
   if (type === 0xf0 || st >= 0xf8) return;
   const hex = Array.from(e.data, b => b.toString(16).padStart(2, '0')).join(' ');
-  const isPad = (type === 0x90 || type === 0x80) && d1 >= 36 && d1 <= 51;
+  const padNote = (type === 0x90 || type === 0x80) && d1 >= 36 && d1 <= 51;
+  const padCC = type === 0xb0 && d1 >= 36 && d1 <= 51;
+  const isPad = padNote || padCC;
   const isEnc = type === 0xb0 && d1 >= CC0 && d1 < CC0 + 8;
   if ((isPad || isEnc) && ch !== CH) { log(`${hex}  ch ${ch}: right number, but channel should be ${CH}`, true); return; }
   if (ch === CH && isPad) {
-    const i = d1 - 36, on = type === 0x90 && d2 > 0;
+    const i = d1 - 36, on = (type === 0x90 || type === 0xb0) && d2 > 0;
     padEls[i].classList.toggle('on', on); padEls[i].classList.add('seen');
-    log(`${hex}  ch ${ch}  ${PADS[i][0]} ${on ? 'pressed' : 'released'} (note ${d1})`);
+    log(`${hex}  ch ${ch}  ${PADS[i][0]} ${on ? 'pressed' : 'released'} (${padCC ? 'CC' : 'note'} ${d1} = ${d2})`);
   } else if (ch === CH && isEnc) {
     const i = d1 - CC0;
     // Relative streams sit near 64 (63, 65, 66...). Absolute values move one by one across 0-127.
