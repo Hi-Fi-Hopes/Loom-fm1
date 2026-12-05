@@ -1,5 +1,6 @@
 # Launchkey Mini MK4 custom mode .syx (Components export), notes so far
 
+FM1-Encoders.syx now has bank 2 set to CC 52-59, ch 0E, flags 02 (edited from Dan's export).
 Worked out from two of Dan's exports: FM1-Encoders.syx (made by hand) and a default pad mode.
 Not documented by Novation. "Guess" means not yet confirmed by an export.
 

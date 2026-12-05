@@ -1,6 +1,6 @@
 {
   "name": "FM1 module workflow - Launchkey Mini MK4 map",
-  "version": 2,
+  "version": 3,
   "keys": {
     "channel": 1,
     "note": "keys, pitch strip and mod strip (CC 1) stay on the Launchkey's normal channel"
@@ -148,18 +148,31 @@
       27,
       28
     ],
-    "bank2_reserved_ccs": [
-      52,
-      53,
-      54,
-      55,
-      56,
-      57,
-      58,
-      59
-    ],
     "preferred_mode": "relative: 64 = no move, 65+ = clockwise by (v-64), 63- = anticlockwise by (64-v)",
-    "fallback_mode": "absolute 0-127: firmware uses the change from the last value received on that CC"
+    "fallback_mode": "absolute 0-127: firmware uses the change from the last value received on that CC",
+    "bank2": {
+      "ccs": [
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59
+      ],
+      "jobs": [
+        "PRESET knob",
+        "ALGO knob (cutoff)",
+        "SELECT knob (pages)",
+        "resonance",
+        "tempo",
+        "arp mode",
+        "reverb mix",
+        "delay mix"
+      ],
+      "note": "use the Launchkey's encoder bank buttons to switch"
+    }
   },
   "groups": {
     "oscillators": {
