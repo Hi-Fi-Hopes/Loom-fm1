@@ -225,6 +225,7 @@ typedef struct {
     float pan;
     float drift, drift_v;
     float rnd;                           /* the matrix's RANDOM: one value a note, -1..1 */
+    float press;                         /* its own key's pressure (poly aftertouch), 0..1 */
     uint8_t sus, released;
 } voice_t;
 
@@ -279,6 +280,7 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
         v->gate_left = gate;
         v->vel = vel;
         v->rnd = noise();
+        v->press = 0.0f;
         v->pitch_target = (float)note;
         if (weft_p[P_V_GLIDE] > 0 && glide_from >= 0.0f && (mode != VM_LEGATO || !fresh))
             v->pitch = glide_from;
@@ -418,6 +420,13 @@ void eng_isr_note_off(int note) { note_off(note & 127); }
 void eng_isr_bend(int v14) { bend_semi = (float)(v14 - 8192) * (1.0f / 8192.0f); }   /* x the BEND range */
 void eng_isr_wheel(int v) { wheel = u7(v); }
 void eng_isr_pressure(int v) { pressure = u7(v); }
+void eng_isr_poly_pressure(int note, int v)   /* a key's own: the voices playing it */
+{
+    int i;
+    for (i = 0; i < NVOICE; i++)
+        if (vc[i].note == note)
+            vc[i].press = u7(v);
+}
 void eng_isr_sustain(int on)
 {
     int i;
@@ -1206,7 +1215,7 @@ static float msrc(const voice_t *x, int s)
     case MS_VEL: return x ? x->vel : 0.0f;
     case MS_KEY: return x ? fm_clampf((x->pitch - 60.0f) * (1.0f / 36.0f), -1.0f, 1.0f) : 0.0f;
     case MS_WHEEL: return wheel;
-    case MS_PRESS: return pressure;
+    case MS_PRESS: return x ? fm_maxf(pressure, x->press) : pressure;
     case MS_BEND: return bend_semi;
     case MS_RAND: return x ? x->rnd : 0.0f;
     default: return s >= MS_MAC1 && s < NMS ? u7(weft_p[P_MAC + s - MS_MAC1]) : 0.0f;

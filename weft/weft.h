@@ -114,7 +114,8 @@ void eng_overload(void);                 /* the render near its limit: the oldes
 void eng_isr_note_on(int note, int vel);
 void eng_isr_note_off(int note);
 void eng_isr_bend(int v14);              /* 0..16383, 8192 = none */
-void eng_isr_pressure(int v);            /* channel or key pressure, 0..127: a matrix source */
+void eng_isr_pressure(int v);            /* channel pressure, 0..127: the matrix's PRESSURE */
+void eng_isr_poly_pressure(int note, int v);   /* a key's own pressure (poly aftertouch): its voices' PRESSURE */
 void eng_isr_wheel(int v);               /* CC 1, 0..127: deepens LFO 1 */
 void eng_isr_sustain(int on);
 void eng_isr_all_off(void);
