@@ -27,7 +27,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.2.3"
+#define WEFT_VERSION "0.3"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -287,7 +287,12 @@ static void param_text(int p, int v, char *b, int short_dest)
 /* 16 factory sounds (each the defaults with a few values changed) and 16 of the player's (SAVE + white key) */
 #define NFACTORY 16
 #define NUSER 16
-#define NPRESET (NFACTORY + NUSER)
+/* the presets in turn: Loom's 128 (its 8 banks of 16; program change 0..127 picks them), Weft's own 16, the
+ * player's 16 */
+#include "loom_presets.h"
+#define WEFT_BASE NLOOM
+#define USER_BASE (NLOOM + NFACTORY)
+#define NPRESET (USER_BASE + NUSER)
 typedef struct {
     const char *name;
     int16_t set[64];                     /* param, value, ... , -1 */
@@ -441,33 +446,57 @@ static int save_sound(void)
 static void preset_name(int i, char *t)
 {
     t[0] = 0;
-    if (i < NFACTORY) {
-        text_cat(t, FACTORY[i].name);
+    if (i < WEFT_BASE) {
+        text_cat(t, LOOM[i].name);
+    } else if (i < USER_BASE) {
+        text_cat(t, FACTORY[i - WEFT_BASE].name);
     } else {
-        text_cat(t, user.used[i - NFACTORY] ? "USER " : "EMPTY ");
-        int_text(i - NFACTORY + 1, t + text_len(t));
+        text_cat(t, user.used[i - USER_BASE] ? "USER " : "EMPTY ");
+        int_text(i - USER_BASE + 1, t + text_len(t));
+    }
+}
+
+static void preset_bank(int i, char *t)  /* the preset's bank and its number there, e.g. "PADS 2  5" */
+{
+    t[0] = 0;
+    if (i < WEFT_BASE) {
+        text_cat(t, LOOM_BANK[i / 16]);
+        text_cat(t, "  ");
+        int_text(i % 16 + 1, t + text_len(t));
+    } else if (i < USER_BASE) {
+        text_cat(t, "WEFT  ");
+        int_text(i - WEFT_BASE + 1, t + text_len(t));
+    } else {
+        text_cat(t, "USER");
     }
 }
 
 static void preset_recall(int i)
 {
     int k;
-    char t[20];
+    char t[20], b[20];
     ui.preset = (i % NPRESET + NPRESET) % NPRESET;
-    if (ui.preset < NFACTORY) {
-        const int16_t *s = FACTORY[ui.preset].set;
+    if (ui.preset < WEFT_BASE) {         /* Loom's: INIT with the values it names */
+        const loom_preset_t *lp = &LOOM[ui.preset];
+        sound_defaults();
+        for (k = 0; k < lp->n && k < NLOOM_PAIRS; k++)
+            if (lp->pv[k].p < NPARAM)
+                weft_p[lp->pv[k].p] = (int8_t)clamp(lp->pv[k].v, PI[lp->pv[k].p].lo, PI[lp->pv[k].p].hi);
+    } else if (ui.preset < USER_BASE) {
+        const int16_t *s = FACTORY[ui.preset - WEFT_BASE].set;
         sound_defaults();
         for (k = 0; k + 1 < 64 && s[k] != END; k += 2)
             if (s[k] >= 0 && s[k] < NPARAM)
                 weft_p[s[k]] = (int8_t)clamp(s[k + 1], PI[s[k]].lo, PI[s[k]].hi);
-    } else if (user.used[ui.preset - NFACTORY]) {
+    } else if (user.used[ui.preset - USER_BASE]) {
         for (k = 0; k < NPARAM; k++)
-            weft_p[k] = (int8_t)clamp(user.p[ui.preset - NFACTORY][k], PI[k].lo, PI[k].hi);
+            weft_p[k] = (int8_t)clamp(user.p[ui.preset - USER_BASE][k], PI[k].lo, PI[k].hi);
     }
     ui.edited = 0;
     ui.dirty = 1;
     preset_name(ui.preset, t);
-    app_say(ui.preset < NFACTORY ? "PRESET" : "USER", t);
+    preset_bank(ui.preset, b);
+    app_say(b, t);
     ui.redraw |= 7;
 }
 
@@ -478,7 +507,7 @@ static void preset_store(int w)          /* SAVE + white key w: the sound into U
     for (k = 0; k < NPARAM; k++)
         user.p[w][k] = weft_p[k];
     user.used[w] = 1;
-    ui.preset = NFACTORY + w;
+    ui.preset = USER_BASE + w;
     ui.edited = 0;
     int_text(w + 1, t + 5);
     app_say(plat_store_save(OBJ_USER_A, &user, sizeof user) == 0 ? "STORED" : "STORE FAILED", t);

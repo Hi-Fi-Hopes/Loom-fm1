@@ -108,7 +108,7 @@ tap PLAY
 wait 30
 expect arp 0
 wait 600
-# presets: PRESET turns through them; program change 3 = TAPE KEYS
+# presets: PRESET turns through them (Loom's first); program change 3 = BRASS DAWN
 turn PRESET 1
 wait 30
 expect preset 1
@@ -138,7 +138,7 @@ wait 20
 key 0 up
 release SAVE
 wait 30
-expect preset 16
+expect preset 144
 wavstop
 # pads sent as CCs (a custom mode set to CC): MIXER
 midi BE 28 7F

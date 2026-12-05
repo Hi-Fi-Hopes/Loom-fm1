@@ -103,3 +103,10 @@ Channel 15, CC 52 to 59, relative or absolute like bank 1:
 | Does | PRESET | ALGO (filter 1 cutoff) | SELECT (pages) | filter 1 resonance | tempo | arp mode | reverb mix | delay mix |
 
 MIDI start or continue turns the arpeggiator on, stop turns it off (any channel).
+
+## Presets
+
+PRESET (or encoder bank 2's first encoder) steps through 160 sounds: Loom's 128 first, in its 8 banks of 16 (PADS 1-4,
+KEYS, BELLS, LEADS, DRONES), then Weft's own 16, then the 16 user slots. Program change 0-127 picks Loom's sounds by
+the same numbers as in Loom. The Loom sounds are converted by `weft/tools/loom_presets.py` from `tools/presets.py`
+(run it from the repository's root after changing Loom's sounds); they set the delay's tempo to 120 BPM, as in Loom.
