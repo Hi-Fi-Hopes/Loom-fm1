@@ -27,6 +27,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
+#define WEFT_VERSION "0.2.3"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -496,6 +497,7 @@ static volatile int32_t mi_enc[16];                    /* turns counted: bank 1 
 static int32_t mi_enc_seen[16];
 static uint8_t mi_enc_abs[16];                         /* 1: this encoder sends absolute values */
 static uint8_t mi_enc_last[16] = {255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255};
+static volatile uint32_t mi_last;                      /* the last channel message in (VOICE shows it) */
 static volatile int32_t mi_arp_n, mi_arp_on;           /* MIDI start / stop: the arpeggiator on / off */
 static int32_t mi_arp_seen;
 static volatile int32_t mi_pc_n, mi_pc;
@@ -545,6 +547,7 @@ static void midi_in(void)                /* the audio interrupt, before the engi
         }
         if (st >= 0xF0u || !(st & 0x80u))
             continue;
+        mi_last = 1u << 24 | st << 16 | d1 << 8 | d2;
         if (ty == 0xC0u) {
             mi_pc = (int32_t)d1;
             mi_pc_n++;
@@ -1294,8 +1297,25 @@ static void pic_voice(uint16_t c)
     if (weft_view.shed) {
         t[0] = 0;
         int_text(weft_view.shed, t);
-        text_cat(t, " VOICES SHED");
-        cv_text(8, 64, &FONT_XS, t, RGB(255, 120, 90));
+        text_cat(t, " SHED");
+        cv_text(120 - text_w(&FONT_XS, t) / 2, 30, &FONT_XS, t, RGB(255, 120, 90));
+    }
+    {                                    /* the last MIDI message in, and the version: for checking a controller */
+        char m[40];
+        uint32_t x = mi_last, st = x >> 16 & 0xFFu, ty = st & 0xF0u;
+        m[0] = 0;
+        if (x) {
+            text_cat(m, "MIDI CH ");
+            int_text((int32_t)(st & 15u) + 1, m + text_len(m));
+            text_cat(m, ty == 0xB0u ? " CC " : ty == 0x90u ? " NOTE " : ty == 0x80u ? " OFF " : " ");
+            int_text((int32_t)(x >> 8 & 0x7Fu), m + text_len(m));
+            text_cat(m, " = ");
+            int_text((int32_t)(x & 0x7Fu), m + text_len(m));
+        } else {
+            text_cat(m, "NO MIDI YET");
+        }
+        cv_text(8, 64, &FONT_XS, m, C_GRAY);
+        cv_text(232 - text_w(&FONT_XS, WEFT_VERSION), 64, &FONT_XS, WEFT_VERSION, C_DIM);
     }
 }
 
