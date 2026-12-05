@@ -267,3 +267,34 @@ midi BE 15 41
 wait 100
 expect p197 2
 shot visuals.png
+# MPE: VOICE a third time; one note on two member channels is two voices, each with its own bend
+midi B0 7B 00
+wait 6000
+expect voices 0
+midi 9E 31 7F
+midi 8E 31 00
+wait 30
+expect page 30
+midi BE 15 41
+midi BE 15 41
+wait 100
+expect p201 1
+midi 91 3C 64
+midi 92 3C 64
+wait 200
+expect voices 2
+midi E1 00 50
+midi D1 60 00
+midi B2 4A 70
+wait 200
+expect voices 2
+shot mpe.png
+midi 81 3C 00
+midi 82 3C 00
+wait 6000
+expect voices 0
+# outside the member channels, notes play as before
+midi 90 3C 64
+wait 200
+expect voices 1
+midi 80 3C 00

@@ -136,3 +136,13 @@ the visual: SCOPE (the wave, steadied, with fading traces), ORBIT (the wave agai
 knots that turn), SPECTRUM (48 bands, mirrored, with falling peaks), RINGS (a ring for each note or arp step,
 spreading out), WEAVE (eight threads swung by the LFOs and envelopes), STARS (a starfield the sound speeds up).
 Encoder 2 COLOUR (0: the modules' colours, else a hue), 3 GAIN, 4 SPEED. Changing preset leaves them as they are.
+
+## MPE (0.7)
+
+VOICE pad three times opens the MPE page. MPE ON makes MIDI channels 2 to 1+MEMBERS (MEMBERS 1-13, so
+channels 2-14) member channels: each note there has its own pitch bend (NOTE BEND, in semitones, default 48),
+pressure (channel pressure or poly AT) and slide (CC 74). Channel 1 stays the master channel (bend, wheel,
+sustain, pressure for every note); channel 15 stays the Launchkey's. In the matrix, PRESSURE and SLIDE read
+the note's own values; PRESS TO / SLIDE TO give each a quick route of its own (defaults: cutoff 1, OSC 1
+position). The MPE set-up is kept across presets, like the visuals; the two routes are saved with the sound.
+Outside MPE, CC 74 on any keyboard channel is the slide for every note.

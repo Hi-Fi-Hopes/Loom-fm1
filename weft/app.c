@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.6"
+#define WEFT_VERSION "0.7"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -97,6 +97,9 @@ static const pinfo_t PI[NPARAM] = {
     {"MACRO 7", 0, 127, 0, K_NUM}, {"MACRO 8", 0, 127, 0, K_NUM},
     {"VISUAL", 0, NVIS - 1, VIS_ORBIT, K_VIS}, {"COLOUR", 0, 127, 0, K_HUE}, {"GAIN", 0, 127, 64, K_NUM},
     {"SPEED", 0, 127, 50, K_NUM},
+    {"MPE", 0, 1, 0, K_ONOFF}, {"MEMBERS", 1, 13, 13, K_NUM}, {"NOTE BEND", 0, 96, 48, K_NUM},
+    {"PRESS TO", 0, ND - 1, D_CUT1, K_DEST}, {"PRESS AMT", -64, 63, 24, K_SIGNED},
+    {"SLIDE TO", 0, ND - 1, D_O1_POS, K_DEST}, {"SLIDE AMT", -64, 63, 40, K_SIGNED},
 };
 _Static_assert(sizeof PI / sizeof PI[0] == NPARAM, "a PI entry for every parameter");
 
@@ -115,10 +118,10 @@ static const char *const D_SHORT[ND] = {"NONE", "PITCH", "O1 PIT", "O2 PIT", "O1
 static const char *const MS_NAME[NMS] = {"NONE", "LFO 1", "LFO 2", "LFO 3", "LFO 4", "ENV 1", "ENV 2", "ENV 3",
                                          "ENV 4", "VELOCITY", "KEY", "MOD WHEEL", "PRESSURE", "BEND", "RANDOM",
                                          "MACRO 1", "MACRO 2", "MACRO 3", "MACRO 4", "MACRO 5", "MACRO 6", "MACRO 7",
-                                         "MACRO 8"};
+                                         "MACRO 8", "SLIDE"};
 static const char *const MS_SHORT[NMS] = {"-", "LFO1", "LFO2", "LFO3", "LFO4", "ENV1", "ENV2", "ENV3", "ENV4", "VEL",
                                           "KEY", "WHEEL", "PRESS", "BEND", "RAND", "MAC1", "MAC2", "MAC3", "MAC4",
-                                          "MAC5", "MAC6", "MAC7", "MAC8"};
+                                          "MAC5", "MAC6", "MAC7", "MAC8", "SLIDE"};
 static const char *const LS_NAME[NLS] = {"SINE", "TRI", "SAW UP", "SAW DN", "SQUARE", "S+H", "DRIFT"};
 static const char *const VM_NAME[NVM] = {"POLY", "MONO", "LEGATO"};
 static const char *const AM_NAME[NAM] = {"UP", "DOWN", "UP DOWN", "ORDER", "RANDOM", "CHORD", "DOWN UP",
@@ -193,6 +196,8 @@ static const page_t PAGES[] = {
     {"VOICE", 13, FAM_SHAPE, PIC_VOICE, 0, {P_V_MODE, P_V_GLIDE, P_V_BEND, P_V_DRIFT, P_V_VOICES, P_V_TRANS, P_V_TUNE, PX_CPU}},
     {"VISUALS", 13, FAM_SHAPE, PIC_VIS, 1, {P_VIS_MODE, P_VIS_HUE, P_VIS_GAIN, P_VIS_SPEED, PX_NONE, PX_NONE, PX_NONE,
                                             PX_NONE}},
+    {"MPE", 13, FAM_SHAPE, PIC_VOICE, 2, {P_MPE_ON, P_MPE_CHANS, P_MPE_RANGE, PX_NONE, P_PRESS_DST, P_PRESS_AMT,
+                                          P_SLIDE_DST, P_SLIDE_AMT}},
 };
 #define NPAGE ((int)(sizeof PAGES / sizeof PAGES[0]))
 #define NPAD 16
@@ -207,7 +212,7 @@ static const char *const SUB_TITLE[] = {"OSCILLATOR 1", "OSCILLATOR 2", "OSCILLA
                                         "MATRIX SLOTS 3 AND 4", "MATRIX SLOTS 5 AND 6", "MATRIX SLOTS 7 AND 8",
                                         "MACROS: MATRIX SOURCES", "CHORUS / PHASER",
                                         "DELAY / TAPE", "REVERB / SHIMMER", "LO-FI / EQ / WIDTH",
-                                        "VOICE", "VISUALS"};
+                                        "VOICE", "VISUALS", "MPE: PER-NOTE CONTROL"};
 _Static_assert(sizeof SUB_TITLE / sizeof SUB_TITLE[0] == sizeof PAGES / sizeof PAGES[0], "a subtitle a page");
 
 /* ------------------------------------------------------------ text helpers --- */
@@ -513,8 +518,8 @@ static void preset_recall(int i)
 {
     int k;
     char t[20], b[20];
-    int8_t vis[4];
-    for (k = 0; k < 4; k++)              /* (the visuals stay as they are) */
+    int8_t vis[P_KEEP_END - P_VIS_MODE];
+    for (k = 0; k < P_KEEP_END - P_VIS_MODE; k++)   /* (the visuals and the MPE set-up stay as they are) */
         vis[k] = weft_p[P_VIS_MODE + k];
     ui.preset = (i % NPRESET + NPRESET) % NPRESET;
     if (ui.preset < WEFT_BASE) {         /* Loom's: INIT with the values it names */
@@ -533,7 +538,7 @@ static void preset_recall(int i)
         for (k = 0; k < NPARAM; k++)
             weft_p[k] = (int8_t)clamp(user.p[ui.preset - USER_BASE][k], PI[k].lo, PI[k].hi);
     }
-    for (k = 0; k < 4; k++)
+    for (k = 0; k < P_KEEP_END - P_VIS_MODE; k++)
         weft_p[P_VIS_MODE + k] = vis[k];
     ui.edited = 0;
     ui.dirty = 1;
@@ -637,6 +642,24 @@ static void midi_in(void)                /* the audio interrupt, before the engi
             midi_ctl(st, d1, d2);
             continue;
         }
+        if (weft_p[P_MPE_ON] && (st & 0x0Fu) >= 1u && (st & 0x0Fu) <= (uint32_t)weft_p[P_MPE_CHANS]) {
+            uint32_t ch = st & 0x0Fu;    /* an MPE member channel: one note, its own bend, pressure and slide */
+            if (ty == 0x90u && d2)
+                eng_isr_note_on_ch((int)d1, (int)d2, (int)ch);
+            else if (ty == 0x80u || ty == 0x90u)
+                eng_isr_note_off_ch((int)d1, (int)ch);
+            else if (ty == 0xE0u)
+                eng_isr_mpe_bend((int)ch, (int)(d1 | d2 << 7));
+            else if (ty == 0xD0u)
+                eng_isr_mpe_press((int)ch, (int)d1);
+            else if (ty == 0xA0u)
+                eng_isr_mpe_press((int)ch, (int)d2);
+            else if (ty == 0xB0u && d1 == 74u)
+                eng_isr_mpe_slide((int)ch, (int)d2);
+            else if (ty == 0xB0u && d1 == 64u)
+                eng_isr_sustain(d2 >= 64u);
+            continue;
+        }
         if (ty == 0x90u && d2)
             eng_isr_note_on((int)d1, (int)d2);
         else if (ty == 0x80u || ty == 0x90u)
@@ -647,6 +670,8 @@ static void midi_in(void)                /* the audio interrupt, before the engi
             eng_isr_sustain(d2 >= 64u);
         else if (ty == 0xB0u && d1 == 1u)
             eng_isr_wheel((int)d2);
+        else if (ty == 0xB0u && d1 == 74u)
+            eng_isr_slide((int)d2);
         else if (ty == 0xD0u)
             eng_isr_pressure((int)d1);
         else if (ty == 0xA0u)
@@ -757,7 +782,7 @@ static void cell_turn(int k, int e, int from_midi)
     if (v == weft_p[p])
         return;
     weft_p[p] = (int8_t)v;
-    if (p < P_VIS_MODE)                  /* (the visuals are not the sound: no star by its name) */
+    if (p < P_VIS_MODE || p >= P_KEEP_END)   /* (the visuals and MPE set-up are not the sound: no star) */
         ui.edited = 1;
     ui.dirty = 1;
     ui.pop_p = p;

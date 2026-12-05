@@ -226,13 +226,16 @@ typedef struct {
     float drift, drift_v;
     float rnd;                           /* the matrix's RANDOM: one value a note, -1..1 */
     float press;                         /* its own key's pressure (poly aftertouch), 0..1 */
+    uint8_t ch;                          /* MPE: its member channel (0: none, the whole sound's controls) */
     uint8_t sus, released;
 } voice_t;
 
 static voice_t vc[NVOICE];
 static uint32_t age_clock;
 static uint8_t sustain;
-static float bend_semi, wheel, pressure;
+static float bend_semi, wheel, pressure, slide;
+static float mpe_bend[16], mpe_press[16], mpe_slide[16];   /* MPE: each member channel's own, -1..1 / 0..1 / 0..1 */
+static uint8_t start_ch, off_ch;         /* the channel of the note being started / let go (MPE; 0 otherwise) */
 static float gmod[ND];                   /* the whole sound's modulation (the effects' mixes), once a sub-block */
 static int nvoice_live = 6;
 
@@ -252,7 +255,7 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
         best = 0;
     } else {
         for (i = 0; i < n; i++)          /* the same note again: that voice; else a free one; else the oldest */
-            if (vc[i].note == note)
+            if (vc[i].note == note && vc[i].ch == start_ch)
                 goto found;
         for (i = 0; i < n; i++)
             if (vc[i].env[0].stage == ENV_IDLE)
@@ -281,6 +284,7 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
         v->vel = vel;
         v->rnd = noise();
         v->press = 0.0f;
+        v->ch = start_ch;
         v->pitch_target = (float)note;
         if (weft_p[P_V_GLIDE] > 0 && glide_from >= 0.0f && (mode != VM_LEGATO || !fresh))
             v->pitch = glide_from;
@@ -405,7 +409,7 @@ static void note_off(int note)
         return;
     }
     for (i = 0; i < NVOICE; i++)
-        if (vc[i].note == note && !vc[i].released) {
+        if (vc[i].note == note && vc[i].ch == off_ch && !vc[i].released) {
             if (sustain) {
                 vc[i].sus = 1;
                 continue;
@@ -415,8 +419,24 @@ static void note_off(int note)
         }
 }
 
-void eng_isr_note_on(int note, int vel) { note_on(note & 127, vel & 127); }
-void eng_isr_note_off(int note) { note_off(note & 127); }
+void eng_isr_note_on(int note, int vel) { start_ch = 0; note_on(note & 127, vel & 127); }
+void eng_isr_note_off(int note) { off_ch = 0; note_off(note & 127); }
+void eng_isr_note_on_ch(int note, int vel, int ch)
+{
+    start_ch = (uint8_t)(ch & 15);
+    note_on(note & 127, vel & 127);
+    start_ch = 0;
+}
+void eng_isr_note_off_ch(int note, int ch)
+{
+    off_ch = (uint8_t)(ch & 15);
+    note_off(note & 127);
+    off_ch = 0;
+}
+void eng_isr_mpe_bend(int ch, int v14) { mpe_bend[ch & 15] = (float)(v14 - 8192) * (1.0f / 8192.0f); }
+void eng_isr_mpe_press(int ch, int v) { mpe_press[ch & 15] = u7(v); }
+void eng_isr_mpe_slide(int ch, int v) { mpe_slide[ch & 15] = u7(v); }
+void eng_isr_slide(int v) { slide = u7(v); }
 void eng_isr_bend(int v14) { bend_semi = (float)(v14 - 8192) * (1.0f / 8192.0f); }   /* x the BEND range */
 void eng_isr_wheel(int v) { wheel = u7(v); }
 void eng_isr_pressure(int v) { pressure = u7(v); }
@@ -1215,7 +1235,8 @@ static float msrc(const voice_t *x, int s)
     case MS_VEL: return x ? x->vel : 0.0f;
     case MS_KEY: return x ? fm_clampf((x->pitch - 60.0f) * (1.0f / 36.0f), -1.0f, 1.0f) : 0.0f;
     case MS_WHEEL: return wheel;
-    case MS_PRESS: return x ? fm_maxf(pressure, x->press) : pressure;
+    case MS_PRESS: return x ? fm_maxf(pressure, x->ch ? mpe_press[x->ch] : x->press) : pressure;
+    case MS_SLIDE: return x && x->ch ? mpe_slide[x->ch] : slide;
     case MS_BEND: return bend_semi;
     case MS_RAND: return x ? x->rnd : 0.0f;
     default: return s >= MS_MAC1 && s < NMS ? u7(weft_p[P_MAC + s - MS_MAC1]) : 0.0f;
@@ -1258,6 +1279,13 @@ static void voice_mods(const voice_t *x, float *md)
             md[d] += lfo_out[l] * depth;
     }
     matrix_add(x, md);
+    {                                    /* pressure and slide's own routes (per note with MPE) */
+        int pd = weft_p[P_PRESS_DST], sd = weft_p[P_SLIDE_DST];
+        if (pd > D_NONE && pd < ND && !global_dst(pd) && weft_p[P_PRESS_AMT])
+            md[pd] += msrc(x, MS_PRESS) * s64(weft_p[P_PRESS_AMT]);
+        if (sd > D_NONE && sd < ND && !global_dst(sd) && weft_p[P_SLIDE_AMT])
+            md[sd] += msrc(x, MS_SLIDE) * s64(weft_p[P_SLIDE_AMT]);
+    }
 }
 
 void eng_render(int32_t *lr, uint32_t n, float gain)
@@ -1371,7 +1399,8 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                 x->drift += x->drift_v * 0.01f;
                 x->drift = fm_clampf(x->drift, -1.0f, 1.0f);
             }
-            pitch = x->pitch + (float)trans + tune + bend_semi * bend_range + x->drift * drift_amt + md[D_PITCH] * 12.0f;
+            pitch = x->pitch + (float)trans + tune + bend_semi * bend_range + x->drift * drift_amt + md[D_PITCH] * 12.0f
+                    + (x->ch ? mpe_bend[x->ch] * (float)weft_p[P_MPE_RANGE] : 0.0f);
             {
                 float h1 = midi_hz(pitch + o1_ratio + md[D_O1_PITCH] * 12.0f);
                 float h2 = midi_hz(pitch + o2_ratio + md[D_O2_PITCH] * 12.0f);

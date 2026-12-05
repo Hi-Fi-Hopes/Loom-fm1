@@ -51,6 +51,11 @@ enum {
     P_MAC = P_MT_END, P_MAC_END = P_MAC + 8,
     /* (0.6) the VISUALS page: not the sound's (a preset leaves them as they are) */
     P_VIS_MODE = P_MAC_END, P_VIS_HUE, P_VIS_GAIN, P_VIS_SPEED,
+    /* (0.7) MPE: the controller's setup, kept across presets like the visuals */
+    P_MPE_ON, P_MPE_CHANS, P_MPE_RANGE,
+    P_KEEP_END,                          /* (P_VIS_MODE .. here: not the sound's) */
+    /* (0.7) the sound's own answer to pressure and slide (CC 74), per note with MPE */
+    P_PRESS_DST = P_KEEP_END, P_PRESS_AMT, P_SLIDE_DST, P_SLIDE_AMT,
     NPARAM
 };
 /* an envelope's and an LFO's own parameters, from its base */
@@ -62,7 +67,7 @@ enum { L_SHAPE, L_RATE, L_DLY, L_FADE, L_KEY, L_PHASE, L_DEST, L_DEPTH };
 enum { MT_SRC, MT_DST, MT_AMT, MT_VIA };
 enum { VIS_SCOPE, VIS_ORBIT, VIS_SPECTRUM, VIS_RINGS, VIS_WEAVE, VIS_STARS, NVIS };
 enum { MS_NONE, MS_LFO1, MS_LFO2, MS_LFO3, MS_LFO4, MS_ENV1, MS_ENV2, MS_ENV3, MS_ENV4, MS_VEL, MS_KEY, MS_WHEEL,
-       MS_PRESS, MS_BEND, MS_RAND, MS_MAC1, NMS = MS_MAC1 + NMAC };
+       MS_PRESS, MS_BEND, MS_RAND, MS_MAC1, MS_SLIDE = MS_MAC1 + NMAC, NMS };
 
 enum { MUT_OFF, MUT_SYNC, MUT_BEND, MUT_PWM, MUT_MIRROR, MUT_FM, MUT_FOLD, MUT_CRUSH, NMUT };
 enum { MSRC_OTHER, MSRC_OSC3, NMSRC };          /* the FM mutator's source: the other wavetable, or oscillator 3 */
@@ -115,6 +120,12 @@ void eng_panic(void);
 void eng_overload(void);                 /* the render near its limit: the oldest voice let go now */
 /* MIDI, from the audio interrupt only (app_render, before eng_render) */
 void eng_isr_note_on(int note, int vel);
+void eng_isr_note_on_ch(int note, int vel, int ch);   /* MPE: a member channel's note (ch 1..15, 0-based) */
+void eng_isr_note_off_ch(int note, int ch);
+void eng_isr_mpe_bend(int ch, int v14);  /* a member channel's own bend, pressure and slide */
+void eng_isr_mpe_press(int ch, int v);
+void eng_isr_mpe_slide(int ch, int v);
+void eng_isr_slide(int v);               /* CC 74 outside MPE: the whole sound's slide */
 void eng_isr_note_off(int note);
 void eng_isr_bend(int v14);              /* 0..16383, 8192 = none */
 void eng_isr_pressure(int v);            /* channel pressure, 0..127: the matrix's PRESSURE */
