@@ -108,10 +108,10 @@ tap PLAY
 wait 30
 expect arp 0
 wait 600
-# presets: PRESET turns through them (Loom's first); program change 3 = BRASS DAWN
+# presets: from Chapmania's INIT (128, nothing saved) PRESET steps on; program change 3 = Loom's BRASS DAWN
 turn PRESET 1
 wait 30
-expect preset 1
+expect preset 129
 midi CE 03
 wait 30
 expect preset 3

@@ -27,7 +27,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.3"
+#define WEFT_VERSION "0.4"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -408,7 +408,7 @@ static void load_all(void)
         ui.edited = r.edited & 1u;
     } else {
         sound_defaults();
-        ui.preset = 0;
+        ui.preset = WEFT_BASE;           /* (nothing saved: the defaults, Chapmania's INIT) */
     }
     len = plat_store_load(OBJ_USER_A, &user, sizeof user);
     nold = (len - (int)__builtin_offsetof(user_t, p)) / NUSER;
@@ -464,7 +464,7 @@ static void preset_bank(int i, char *t)  /* the preset's bank and its number the
         text_cat(t, "  ");
         int_text(i % 16 + 1, t + text_len(t));
     } else if (i < USER_BASE) {
-        text_cat(t, "WEFT  ");
+        text_cat(t, "CHAPMANIA  ");
         int_text(i - WEFT_BASE + 1, t + text_len(t));
     } else {
         text_cat(t, "USER");
@@ -1089,6 +1089,26 @@ void app_input_only(void) { input(); }
 
 static uint16_t fam_col(void) { return FAM_COL[PAGES[ui.page].fam]; }
 
+/* the battery, top right: four bars' worth (plat_battery 0..3), red when low, a plug's colour on USB power */
+static int batt_shown = -2;
+static void draw_battery(int32_t x, int32_t y)
+{
+    int b = plat_battery(), i;
+    uint16_t c = b == 4 ? RGB(90, 200, 255) : b == 0 ? RGB(255, 70, 60) : b < 0 ? C_DIM : C_GRAY;
+    batt_shown = b;
+    cv_rect(x, y, 16, 10, c);            /* the case, hollowed, and its nub */
+    cv_rect(x + 1, y + 1, 14, 8, C_BLACK);
+    cv_rect(x + 16, y + 3, 2, 4, c);
+    if (b == 4) {                        /* USB: full, in the plug's colour */
+        cv_rect(x + 2, y + 2, 12, 6, c);
+    } else {
+        for (i = 0; i < 3 && i < b; i++)
+            cv_rect(x + 2 + i * 4, y + 2, 3, 6, b == 1 ? RGB(255, 170, 60) : RGB(110, 220, 120));
+        if (b == 0)
+            cv_rect(x + 2, y + 2, 2, 6, c);
+    }
+}
+
 static void draw_header(void)
 {
     char t[24];
@@ -1120,8 +1140,9 @@ static void draw_header(void)
         preset_name(ui.preset, t);
         if (ui.edited)
             text_cat(t, "*");
-        cv_text(232 - text_w(&FONT_XS, t), 10, &FONT_XS, t, C_GRAY);
+        cv_text(210 - text_w(&FONT_XS, t), 10, &FONT_XS, t, C_GRAY);
     }
+    draw_battery(217, 10);
     cv_rect(0, HEAD_H - 1, 240, 1, C_LINE);
     cv_blit(0, 0);
 }
@@ -1445,6 +1466,70 @@ void app_ui_init(void)
     ui.redraw = 7;
 }
 
+/* the start: the sixteen module pads light up across the screen in their families' colours, a wave runs under
+ * them, and the name comes up (about two and a half seconds; a key, button or pad skips it) */
+#define INTRO_MS 2600u
+static uint32_t intro_at;
+static uint8_t intro_done;
+static void intro_band(int32_t y0, uint32_t ms)
+{
+    float t = (float)ms * 0.001f;
+    int k;
+    cv_begin(240, 120, C_BLACK);
+    for (k = 0; k < NPAD; k++) {         /* two rows of eight, lit left to right, top row then bottom */
+        int col = k % 8, row = k / 8;
+        float on = t - 0.08f * (float)(col + row * 2);
+        int32_t x = 17 + col * 26, y = 44 + row * 28 - y0;
+        int f = PAD_FAM[k];
+        if (on <= 0.0f)
+            cv_rect(x, y, 24, 24, RGB(24, 24, 28));
+        else
+            cv_rect(x, y, 24, 24, on < 0.12f || (t > 1.9f && k != (int)(t * 12.0f) % NPAD) ? FAM_DIM[f] : FAM_COL[f]);
+    }
+    if (t > 0.6f) {                      /* the wave under the pads, drawn in from the left */
+        int32_t x, px = 0, py = 0, reach = (int32_t)(fm_clampf((t - 0.6f) / 0.6f, 0.0f, 1.0f) * 240.0f);
+        for (x = 0; x <= reach; x += 3) {
+            float u = (float)x / 240.0f;
+            int32_t y = (int32_t)(112.0f + 9.0f * fm_sinf(u * 18.0f + t * 6.0f) * fm_sinf(u * 3.14159f)) - y0;
+            if (x)
+                cv_line(px, py, x, y, FAM_COL[(x / 30) % (NFAM - 1)]);
+            px = x;
+            py = y;
+        }
+    }
+    if (t > 1.1f && y0 == 120) {         /* the name, then what it is */
+        int32_t w = text_w(&FONT_L, APP_NAME);
+        cv_text(120 - w / 2, 140 - y0, &FONT_L, APP_NAME, t > 1.4f ? C_WHITE : C_GRAY);
+        if (t > 1.5f)
+            cv_text(120 - text_w(&FONT_XS, APP_TAGLINE) / 2, 182 - y0, &FONT_XS, APP_TAGLINE, C_GRAY);
+        if (t > 1.7f)
+            cv_text(120 - text_w(&FONT_XS, WEFT_VERSION) / 2, 202 - y0, &FONT_XS, WEFT_VERSION, C_DIM);
+    }
+}
+static int intro_frame(uint32_t now)     /* 1 while the intro has the screen */
+{
+    uint32_t ms;
+    int k;
+    if (intro_done)
+        return 0;
+    if (!intro_at)
+        intro_at = now ? now : 1u;
+    ms = now - intro_at;
+    for (k = 0; k < NPAD; k++)
+        if (mi_pad_held >> k & 1u)
+            ms = INTRO_MS;
+    if (ms >= INTRO_MS || ui.keys || ui.btn) {
+        intro_done = 1;
+        ui.redraw = 7;
+        return 0;
+    }
+    intro_band(0, ms);
+    cv_blit(0, 0);
+    intro_band(120, ms);
+    cv_blit(0, 120);
+    return 1;
+}
+
 void app_frame(void)
 {
     uint32_t now = plat_ms();
@@ -1452,6 +1537,10 @@ void app_frame(void)
     static uint8_t was_pop;
     input();
     ann_tick(now);
+    if (intro_frame(now))
+        return;
+    if (plat_battery() != batt_shown)
+        ui.redraw |= 1;
     if (ui.msg_until && now >= ui.msg_until) {
         ui.msg_until = 0;
         ui.redraw |= 1;

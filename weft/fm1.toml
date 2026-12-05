@@ -1,11 +1,11 @@
-# Weft's build settings (fm1-base tools/build.py), from the repository's root:
-#   python3 fm1-base/tools/build.py weft            the FM-1 package: weft/build/weft.fwsc
-#   python3 fm1-base/tools/build.py weft --host     the simulator: weft/build/host/weft_host
+# Chapmania's build settings (the folder keeps its working name, weft) (fm1-base tools/build.py), from the repository's root:
+#   python3 fm1-base/tools/build.py weft            the FM-1 package: weft/build/chapmania.fwsc
+#   python3 fm1-base/tools/build.py weft --host     the simulator: weft/build/host/chapmania_host
 #   python3 fm1-base/tools/build.py weft --web      the browser emulator: weft/build/emu
-name = "WEFT"
+name = "CHAPMANIA"
 id_prefix = "FM-1_48"          # package identity [guess: any prefix not used by another firmware; Loom is FM-1_47]
-usb_manufacturer = "weft"
-usb_product = "WEFT FM-1"
+usb_manufacturer = "chapmania"
+usb_product = "CHAPMANIA FM-1"
 o2 = ["engine.c"]              # the engine at -O2
 emu = ["midi"]                 # the browser emulator: Web MIDI in and out ("MIDI ports"), so a Launchkey can drive it
 words = "words.tsv"

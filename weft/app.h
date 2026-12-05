@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* Weft: a module-page synth for the M-VAVE FM-1, on fm1-base. The app's half of the contract with the platform
+/* Chapmania (working name Weft): a module-page synth for the M-VAVE FM-1, on fm1-base. The app's half of the contract with the platform
  * (fm1-base device/unity.c, host/plat_host.c). */
 #pragma once
 #include <stdint.h>
 #include "plat.h"
 
-#define APP_NAME "WEFT"
+#define APP_NAME "CHAPMANIA"
 #define APP_TAGLINE "MODULE SYNTH"
 #define APP_SPLASH_RGB RGB(255, 190, 90)
 #define APP_PALETTE 1u                   /* amber */

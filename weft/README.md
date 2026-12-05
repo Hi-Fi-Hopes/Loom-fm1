@@ -1,4 +1,4 @@
-# Weft
+# Chapmania (working name Weft)
 
 A module-page synth firmware for the 1st Gen M-VAVE FM-1, built on [fm1-base](https://github.com/charlesvestal/fm1-base)
 with Loom's wavetables, mutators (warps), filter and effects. The sound is laid out as modules. Pick one with a pad on
@@ -73,7 +73,7 @@ Novation Components is in `docs/launchkey/`.
 From the repository's root:
 
     python3 fm1-base/tools/build.py weft --host     # the simulator
-    weft/build/host/weft_host weft/tests/basic.txt weft/build/host
+    weft/build/host/chapmania_host weft/tests/basic.txt weft/build/host
     python3 fm1-base/tools/build.py weft --web      # the browser emulator (needs emcc), with Web MIDI
     python3 fm1-base/tools/build.py weft            # the FM-1 package: weft/build/weft.fwsc
 
@@ -110,3 +110,9 @@ PRESET (or encoder bank 2's first encoder) steps through 160 sounds: Loom's 128 
 KEYS, BELLS, LEADS, DRONES), then Weft's own 16, then the 16 user slots. Program change 0-127 picks Loom's sounds by
 the same numbers as in Loom. The Loom sounds are converted by `weft/tools/loom_presets.py` from `tools/presets.py`
 (run it from the repository's root after changing Loom's sounds); they set the delay's tempo to 120 BPM, as in Loom.
+
+## Startup and battery
+
+At power-on the sixteen module pads light up in their colours, a wave runs under them and the name comes up (about
+2.5 s; any key, button or pad skips it). The battery shows top right: three bars, orange at one, red when empty, blue
+and full on USB power.
