@@ -224,13 +224,15 @@ typedef struct {
     svf_t f1a, f1b, f2;
     float pan;
     float drift, drift_v;
+    float rnd;                           /* the matrix's RANDOM: one value a note, -1..1 */
     uint8_t sus, released;
 } voice_t;
 
 static voice_t vc[NVOICE];
 static uint32_t age_clock;
 static uint8_t sustain;
-static float bend_semi, wheel;
+static float bend_semi, wheel, pressure;
+static float gmod[ND];                   /* the whole sound's modulation (the effects' mixes), once a sub-block */
 static int nvoice_live = 6;
 
 static int held_count;                   /* keys down (for the LFOs' key sync and the delay / fade) */
@@ -276,6 +278,7 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
         v->age = ++age_clock;
         v->gate_left = gate;
         v->vel = vel;
+        v->rnd = noise();
         v->pitch_target = (float)note;
         if (weft_p[P_V_GLIDE] > 0 && glide_from >= 0.0f && (mode != VM_LEGATO || !fresh))
             v->pitch = glide_from;
@@ -414,6 +417,7 @@ void eng_isr_note_on(int note, int vel) { note_on(note & 127, vel & 127); }
 void eng_isr_note_off(int note) { note_off(note & 127); }
 void eng_isr_bend(int v14) { bend_semi = (float)(v14 - 8192) * (1.0f / 8192.0f); }   /* x the BEND range */
 void eng_isr_wheel(int v) { wheel = u7(v); }
+void eng_isr_pressure(int v) { pressure = u7(v); }
 void eng_isr_sustain(int on)
 {
     int i;
@@ -901,7 +905,7 @@ static void fx_coefs(fxc_t *c)
     int i, freeze = weft_p[P_RV_FREEZE] != 0;
     c->ch_mix = u7(weft_p[P_CH_MIX]);
     c->ch_mode = (uint8_t)weft_p[P_CH_MODE];
-    c->dl_mix = u7(weft_p[P_DL_MIX]) * 0.8f;
+    c->dl_mix = fm_clampf(u7(weft_p[P_DL_MIX]) + gmod[D_DLMIX], 0.0f, 1.0f) * 0.8f;
     c->dl_fb = u7(weft_p[P_DL_FB]) * 0.92f;
     c->dl_damp = 0.15f + 0.8f * u7(weft_p[P_DL_TONE]);
     c->dl_mode = (uint8_t)weft_p[P_DL_MODE];
@@ -909,7 +913,7 @@ static void fx_coefs(fxc_t *c)
     while (len > (float)(DL_N - 4u))
         len *= 0.5f;
     c->dl_len = (uint32_t)len;
-    c->rv_mix = u7(weft_p[P_RV_MIX]);
+    c->rv_mix = fm_clampf(u7(weft_p[P_RV_MIX]) + gmod[D_RVMIX], 0.0f, 1.0f);
     t60 = 0.8f * fm_exp2f(u7(weft_p[P_RV_SIZE]) * 5.2f);   /* 0.8 s .. 30 s */
     for (i = 0; i < RV_LINES; i++)
         c->rv_g[i] = freeze ? 1.0f : fm_exp2f(-9.9657843f * (float)RV_LEN[i] / (WEFT_SR * t60));
@@ -1193,6 +1197,38 @@ void eng_panic(void)
     latched = 0;
 }
 
+/* a matrix source's value now (x: the voice; NULL for the whole sound's, where a voice's own sources are 0) */
+static float msrc(const voice_t *x, int s)
+{
+    switch (s) {
+    case MS_LFO1: case MS_LFO2: case MS_LFO3: case MS_LFO4: return lfo_out[s - MS_LFO1];
+    case MS_ENV1: case MS_ENV2: case MS_ENV3: case MS_ENV4: return x ? x->env[s - MS_ENV1].lvl : 0.0f;
+    case MS_VEL: return x ? x->vel : 0.0f;
+    case MS_KEY: return x ? fm_clampf((x->pitch - 60.0f) * (1.0f / 36.0f), -1.0f, 1.0f) : 0.0f;
+    case MS_WHEEL: return wheel;
+    case MS_PRESS: return pressure;
+    case MS_BEND: return bend_semi;
+    case MS_RAND: return x ? x->rnd : 0.0f;
+    default: return s >= MS_MAC1 && s < NMS ? u7(weft_p[P_MAC + s - MS_MAC1]) : 0.0f;
+    }
+}
+static int global_dst(int d) { return d == D_RVMIX || d == D_DLMIX; }
+static void matrix_add(const voice_t *x, float *md)   /* the matrix's slots, into md[] */
+{
+    int k;
+    for (k = 0; k < NMT; k++) {
+        const int8_t *p = &weft_p[P_MT + 4 * k];
+        int d = p[MT_DST];
+        float v;
+        if (p[MT_SRC] <= MS_NONE || p[MT_SRC] >= NMS || d <= D_NONE || d >= ND || !p[MT_AMT] || global_dst(d) != !x)
+            continue;
+        v = msrc(x, p[MT_SRC]) * s64(p[MT_AMT]);
+        if (p[MT_VIA] > MS_NONE && p[MT_VIA] < NMS)
+            v *= msrc(x, p[MT_VIA]);
+        md[d] += v;
+    }
+}
+
 /* what a voice's modulation adds this sub-block, by destination (D_*) */
 static void voice_mods(const voice_t *x, float *md)
 {
@@ -1212,6 +1248,7 @@ static void voice_mods(const voice_t *x, float *md)
         if (d > D_NONE && d < ND)
             md[d] += lfo_out[l] * depth;
     }
+    matrix_add(x, md);
 }
 
 void eng_render(int32_t *lr, uint32_t n, float gain)
@@ -1282,6 +1319,12 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
         int newest = -1;
         uint32_t newest_age = 0;
         lfos_tick((float)m * INV_SR);
+        {                                /* the whole sound's: the matrix's slots on the effects */
+            int d;
+            for (d = 0; d < ND; d++)
+                gmod[d] = 0.0f;
+            matrix_add(0, gmod);
+        }
         fx_coefs(&fxc);
         for (i = j; i < j + m; i++) {
             lr[2 * i] = 0;
@@ -1289,7 +1332,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
         }
         for (v = 0; v < NVOICE; v++) {
             voice_t *x = &vc[v];
-            float md[ND], a0, a1, da, pitch, inc1, inc2, inc3, p1, p2, ma1, ma2, g1, g2, oct, pan, lvl_n;
+            float md[ND], l1, l2, l3, a0, a1, da, pitch, inc1, inc2, inc3, p1, p2, ma1, ma2, g1, g2, oct, pan, lvl_n;
             int mip1, mip2;
             if (x->env[0].stage == ENV_IDLE)
                 continue;
@@ -1361,17 +1404,20 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                 x->amp_prev = a1;
                 pan = fm_clampf(x->pan + spread_pan + md[D_PAN], -1.0f, 1.0f);
                 lvl_n = fm_clampf(lvln + md[D_NOISE] * 0.8f, 0.0f, 1.6f);
+                l1 = fm_clampf(lvl1 + md[D_MIX1], 0.0f, 1.0f);
+                l2 = fm_clampf(lvl2 + md[D_MIX2], 0.0f, 1.0f);
+                l3 = fm_clampf(lvl3 + md[D_MIX3], 0.0f, 1.0f);
                 for (i = j; i < j + m; i++) {
                     float sa, sb, sc, s, lp, bp, hp, y, y2, fm1, fm2;
                     x->ph1 = wrap1(x->ph1 + inc1);
                     x->ph2 = wrap1(x->ph2 + inc2);
                     x->ph3 = wrap1(x->ph3 + inc3);
-                    sc = (lvl3 > 0.0f || s1 == MSRC_OSC3 || s2 == MSRC_OSC3) ? osc3(x->ph3, inc3, w3) : 0.0f;
+                    sc = (l3 > 0.0f || s1 == MSRC_OSC3 || s2 == MSRC_OSC3) ? osc3(x->ph3, inc3, w3) : 0.0f;
                     fm1 = s1 == MSRC_OSC3 ? sc : x->out2;
                     fm2 = s2 == MSRC_OSC3 ? sc : x->out1;
-                    sa = (lvl1 > 0.0f || ring > 0.0f || (m2 == MUT_FM && s2 == MSRC_OTHER))
+                    sa = (l1 > 0.0f || ring > 0.0f || (m2 == MUT_FM && s2 == MSRC_OTHER))
                              ? wt_read(t1, mip1, p1, mutate(x->ph1, m1, ma1, fm1)) : 0.0f;
-                    sb = (lvl2 > 0.0f || ring > 0.0f || (m1 == MUT_FM && s1 == MSRC_OTHER))
+                    sb = (l2 > 0.0f || ring > 0.0f || (m1 == MUT_FM && s1 == MSRC_OTHER))
                              ? wt_read(t2, mip2, p2, mutate(x->ph2, m2, ma2, fm2)) : 0.0f;
                     if (m1 == MUT_FOLD)
                         sa = fold(sa, ma1);
@@ -1380,7 +1426,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                     x->out1 = sa;
                     x->out2 = sb;
                     x->out3 = sc;
-                    s = sa * lvl1 + sb * lvl2 + sc * lvl3 + sa * sb * ring;
+                    s = sa * l1 + sb * l2 + sc * l3 + sa * sb * ring;
                     if (lvl_n > 0.0f) {
                         x->ncol += (noise() - x->ncol) * ncol;
                         s += x->ncol * lvl_n * (1.0f + 1.5f * (1.0f - ncol));

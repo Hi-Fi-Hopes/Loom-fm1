@@ -61,13 +61,13 @@ expect p61 20
 # the panel: FX three times is FX 3 (the reverb), SEQ swaps K1..K4 to the bottom row
 tap FX
 wait 30
-expect page 21
+expect page 24
 tap FX
 wait 30
-expect page 22
+expect page 25
 tap FX
 wait 30
-expect page 23
+expect page 26
 tap SEQ
 wait 30
 expect row 1
@@ -129,7 +129,7 @@ wait 30
 midi 9E 31 7F
 midi 8E 31 00
 wait 30
-expect page 25
+expect page 28
 shot voice.png
 # SAVE held + white key 1: USER 1
 press SAVE
@@ -160,3 +160,97 @@ expect arp 0
 # bank 2 ALGO (CC 53): cutoff
 midi BE 35 41
 wait 30
+# the matrix: MATRIX pad (note 46): slot 1 = MACRO 1 > CUTOFF 1, amount +5 (encoder 3 is absolute by now: 110 on)
+midi 9E 2E 7F
+midi 8E 2E 00
+wait 30
+expect page 19
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 17 6F
+wait 20
+midi BE 17 70
+wait 20
+midi BE 17 71
+wait 20
+midi BE 17 72
+wait 20
+midi BE 17 73
+wait 20
+wait 30
+expect p157 15
+expect p158 8
+expect p159 5
+shot matrix.png
+# MACROS (note 47): macro 1 up 10, one detent at a time
+midi 9E 2F 7F
+midi 8E 2F 00
+wait 30
+expect page 23
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+wait 50
+expect p189 10
+shot macros.png

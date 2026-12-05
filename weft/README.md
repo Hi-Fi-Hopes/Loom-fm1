@@ -5,8 +5,7 @@ with Loom's wavetables, mutators (warps), filter and effects. The sound is laid 
 a controller (or a button on the FM-1) and its eight values follow on the controller's eight encoders, laid out on the
 screen in the same 2 x 4 grid as the encoders.
 
-**Status: prototype 0.1 (phase 1).** It runs in the host simulator and the browser emulator, and builds for the FM-1. It
-has not run on an FM-1 yet. The mod matrix and the macros come in phase 2: their pads show a placeholder page now.
+**Status: 0.5.** Runs on Dan's FM-1 (0.2.3 on, 2026-12-05), in the host simulator and in the browser emulator.
 
 ## Modules (16 pads)
 
@@ -22,14 +21,14 @@ has not run on an FM-1 yet. The mod matrix and the macros come in phase 2: their
 | 8 | ARP | 2 | on, mode, division, octaves, gate, tempo, latch, swing; ARP 2: ratchet (1-4x), chance, length (free or 1-16 steps), velocity (played, fixed, accent, rise, random) |
 | 9 | ENV | 4 | delay, attack, hold, decay, sustain, release, destination, amount. ENV 1 is the amp's, ENV 2 the filters' |
 | 10 | LFO | 4 | shape (sine, tri, saw up, saw down, square, S+H, drift), rate, delay, fade in, key sync, phase, destination, depth |
-| 11 | MATRIX | 1 | phase 2 |
-| 12 | MACROS | 1 | phase 2 |
+| 11 | MATRIX | 4 | 8 slots, two a page: source, destination, amount, via |
+| 12 | MACROS | 1 | macros 1-8 (matrix sources) |
 | 13 | FX | 4 | FX 1: chorus (mix, rate, depth, mode: chorus, ensemble, flanger, vibrato), phaser (mix, rate, depth, feedback); FX 2: delay (mix, time, feedback, tone, mode: ping, stereo, mono), tape (wow, flutter, saturate); FX 3: reverb (mix, size, tone, mod, freeze, shimmer, pre-delay, low cut); FX 4: lo-fi (bits, decimate), width, EQ (low, mid, mid freq, high) |
 | 14 | VOICE | 1 | mode (poly, mono, legato), glide, bend range, drift, voices (1-8), transpose, tune, and the audio load |
 | 15 | PAGE < | | the page before |
 | 16 | PAGE > | | the page after |
 
-Tap a pad to go to its module; tap it again for the module's next page (ENV 1 > 2 > 3 > 4). Until the matrix arrives,
+Tap a pad to go to its module; tap it again for the module's next page (ENV 1 > 2 > 3 > 4). Besides the matrix,
 ENV 1-4 and LFO 1-4 each have one destination and amount of their own (pitch, osc pitch, wavetable position, mutate
 amount, cutoff 1 and 2, res, noise, level, pan). The mod wheel (CC 1) deepens LFO 1.
 
@@ -116,3 +115,16 @@ the same numbers as in Loom. The Loom sounds are converted by `weft/tools/loom_p
 At power-on the sixteen module pads light up in their colours, a wave runs under them and the name comes up (about
 2.5 s; any key, button or pad skips it). The battery shows top right: three bars, orange at one, red when empty, blue
 and full on USB power.
+
+## Mod matrix and macros
+
+Eight slots on MATRIX 1-4, two a page. Each slot: SOURCE, DEST, AMOUNT (-64..63) and VIA, a second source that scales
+it (for example LFO 1 to CUTOFF 1 via MOD WHEEL: the wheel brings the wobble in).
+
+Sources: LFO 1-4, ENV 1-4, VELOCITY, KEY (the note, centred on middle C), MOD WHEEL, PRESSURE (channel or key
+aftertouch), BEND, RANDOM (one value a note), MACRO 1-8. Destinations: pitch, oscillator 1 and 2 pitch, wavetable
+positions, mutate 1 and 2, cutoff 1 and 2, resonance, noise, level, pan, oscillator 1-3 levels, and the reverb's and the
+delay's mix (these two follow the LFOs, the wheel, pressure, bend and the macros, not a single note's sources).
+
+MACROS: eight knobs, 0-127, that do nothing until a matrix slot uses them as its source; a macro can drive several
+slots at once.

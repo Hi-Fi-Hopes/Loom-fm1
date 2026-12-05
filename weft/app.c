@@ -23,16 +23,17 @@
  *                 65.. up, ..63 down) or absolute (0..127: the change counts). Weft sends the pads' colours back on it
  *   channel 15    encoder bank 2 = CC 52..59: PRESET, ALGO (cutoff), SELECT (pages), resonance, tempo, arp mode,
  *                 reverb mix, delay mix. MIDI start / stop (any channel): the arpeggiator on / off
- *   other channels  the keyboard: notes, pitch bend (the VOICE page's BEND range), CC 1 deepens LFO 1, CC 64 sustain
+ *   other channels  the keyboard: notes, pitch bend (the VOICE page's BEND range), CC 1 deepens LFO 1, CC 64 sustain,
+ *                 pressure (a matrix source)
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.4"
+#define WEFT_VERSION "0.5"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
        K_AMODE, K_ADIV, K_DTIME, K_TEMPO, K_OCT, K_SEMI, K_CENT, K_PCT, K_PHASE, K_VOICES,
-       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS };
+       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS, K_MTSRC };
 typedef struct {
     const char *name;
     int8_t lo, hi, def;
@@ -46,6 +47,9 @@ typedef struct {
     {"SHAPE", 0, NLS - 1, LS_TRI, K_LSHAPE}, {"RATE", 0, 127, rate, K_NUM}, {"DELAY", 0, 127, 0, K_NUM},                    \
     {"FADE IN", 0, 127, 0, K_NUM}, {"KEY SYNC", 0, 1, 0, K_KEY}, {"PHASE", 0, 127, 0, K_PHASE},                             \
     {"DEST", 0, ND - 1, D_NONE, K_DEST}, {"DEPTH", 0, 127, 0, K_NUM}
+#define MT_PI                                                                                                        \
+    {"SOURCE", 0, NMS - 1, MS_NONE, K_MTSRC}, {"DEST", 0, ND - 1, D_NONE, K_DEST}, {"AMOUNT", -64, 63, 0, K_SIGNED},       \
+    {"VIA", 0, NMS - 1, MS_NONE, K_MTSRC}
 static const pinfo_t PI[NPARAM] = {
     {"TABLE", 0, WEFT_TABLES - 1, 0, K_TABLE}, {"POSITION", 0, 127, 0, K_NUM}, {"SCAN", 0, 127, 0, K_NUM},
     {"SEMI", -24, 24, 0, K_SEMI}, {"FINE", -50, 50, 0, K_CENT},
@@ -87,6 +91,10 @@ static const pinfo_t PI[NPARAM] = {
     {"BITS", 0, 127, 0, K_BITS}, {"DECIMATE", 0, 127, 0, K_NUM}, {"LOW", -64, 63, 0, K_SIGNED},
     {"MID", -64, 63, 0, K_SIGNED}, {"MID FREQ", 0, 127, 64, K_EQF}, {"HIGH", -64, 63, 0, K_SIGNED},
     {"WIDTH", 0, 127, 64, K_WIDTH},
+    MT_PI, MT_PI, MT_PI, MT_PI, MT_PI, MT_PI, MT_PI, MT_PI,
+    {"MACRO 1", 0, 127, 0, K_NUM}, {"MACRO 2", 0, 127, 0, K_NUM}, {"MACRO 3", 0, 127, 0, K_NUM},
+    {"MACRO 4", 0, 127, 0, K_NUM}, {"MACRO 5", 0, 127, 0, K_NUM}, {"MACRO 6", 0, 127, 0, K_NUM},
+    {"MACRO 7", 0, 127, 0, K_NUM}, {"MACRO 8", 0, 127, 0, K_NUM},
 };
 _Static_assert(sizeof PI / sizeof PI[0] == NPARAM, "a PI entry for every parameter");
 
@@ -97,9 +105,18 @@ static const char *const F1_NAME[NF1] = {"LP12", "LP24", "BP", "HP", "NOTCH"};
 static const char *const F2_NAME[NF2] = {"OFF", "LP", "BP", "HP"};
 static const char *const ROUTE_NAME[NROUTE] = {"SERIES", "PARALLEL"};
 static const char *const D_NAME[ND] = {"NONE", "PITCH", "OSC1 PITCH", "OSC2 PITCH", "OSC1 POS", "OSC2 POS", "MUTATE 1",
-                                       "MUTATE 2", "CUTOFF 1", "CUTOFF 2", "RES 1", "NOISE", "LEVEL", "PAN"};
+                                       "MUTATE 2", "CUTOFF 1", "CUTOFF 2", "RES 1", "NOISE", "LEVEL", "PAN",
+                                       "OSC1 LEVEL", "OSC2 LEVEL", "OSC3 LEVEL", "REVERB MIX", "DELAY MIX"};
 static const char *const D_SHORT[ND] = {"NONE", "PITCH", "O1 PIT", "O2 PIT", "O1 POS", "O2 POS", "MUT 1", "MUT 2",
-                                        "CUT 1", "CUT 2", "RES 1", "NOISE", "LEVEL", "PAN"};
+                                        "CUT 1", "CUT 2", "RES 1", "NOISE", "LEVEL", "PAN", "O1 LVL", "O2 LVL",
+                                        "O3 LVL", "REVERB", "DELAY"};
+static const char *const MS_NAME[NMS] = {"NONE", "LFO 1", "LFO 2", "LFO 3", "LFO 4", "ENV 1", "ENV 2", "ENV 3",
+                                         "ENV 4", "VELOCITY", "KEY", "MOD WHEEL", "PRESSURE", "BEND", "RANDOM",
+                                         "MACRO 1", "MACRO 2", "MACRO 3", "MACRO 4", "MACRO 5", "MACRO 6", "MACRO 7",
+                                         "MACRO 8"};
+static const char *const MS_SHORT[NMS] = {"-", "LFO1", "LFO2", "LFO3", "LFO4", "ENV1", "ENV2", "ENV3", "ENV4", "VEL",
+                                          "KEY", "WHEEL", "PRESS", "BEND", "RAND", "MAC1", "MAC2", "MAC3", "MAC4",
+                                          "MAC5", "MAC6", "MAC7", "MAC8"};
 static const char *const LS_NAME[NLS] = {"SINE", "TRI", "SAW UP", "SAW DN", "SQUARE", "S+H", "DRIFT"};
 static const char *const VM_NAME[NVM] = {"POLY", "MONO", "LEGATO"};
 static const char *const AM_NAME[NAM] = {"UP", "DOWN", "UP DOWN", "ORDER", "RANDOM", "CHORD", "DOWN UP",
@@ -126,7 +143,7 @@ static const uint8_t FAM_PAD[NFAM][2] = {{45, 47}, {49, 51}, {9, 11}, {21, 23}, 
 #define PX_NONE (-1)
 #define PX_CPU (-2)                      /* VOICE: the audio's load, shown, not set */
 #define PX_SOUNDING (-3)                 /* VOICE: the voices sounding */
-enum { PIC_OSC, PIC_OSC3, PIC_MUT, PIC_MIX, PIC_FILT, PIC_ENV, PIC_LFO, PIC_ARP, PIC_FX, PIC_VOICE, PIC_SOON };
+enum { PIC_OSC, PIC_OSC3, PIC_MUT, PIC_MIX, PIC_FILT, PIC_ENV, PIC_LFO, PIC_ARP, PIC_FX, PIC_VOICE, PIC_MTX, PIC_MAC };
 typedef struct {
     const char *title;
     uint8_t pad, fam, pic, inst;
@@ -136,6 +153,7 @@ typedef struct {
               P_E##n + E_DEST, P_E##n + E_AMT
 #define LP(n) P_L##n + L_SHAPE, P_L##n + L_RATE, P_L##n + L_DLY, P_L##n + L_FADE, P_L##n + L_KEY, P_L##n + L_PHASE, \
               P_L##n + L_DEST, P_L##n + L_DEPTH
+#define MTP(k) P_MT + 4 * (k) + MT_SRC, P_MT + 4 * (k) + MT_DST, P_MT + 4 * (k) + MT_AMT, P_MT + 4 * (k) + MT_VIA
 static const page_t PAGES[] = {
     {"OSC 1", 0, FAM_OSC, PIC_OSC, 0, {P_O1_TABLE, P_O1_POS, P_O1_SCAN, P_O1_SEMI, P_O1_FINE, P_M1_MODE, P_M1_AMT, P_MX_O1}},
     {"OSC 2", 1, FAM_OSC, PIC_OSC, 1, {P_O2_TABLE, P_O2_POS, P_O2_SCAN, P_O2_SEMI, P_O2_FINE, P_M2_MODE, P_M2_AMT, P_MX_O2}},
@@ -157,8 +175,12 @@ static const page_t PAGES[] = {
     {"LFO 2", 9, FAM_MOD, PIC_LFO, 1, {LP(2)}},
     {"LFO 3", 9, FAM_MOD, PIC_LFO, 2, {LP(3)}},
     {"LFO 4", 9, FAM_MOD, PIC_LFO, 3, {LP(4)}},
-    {"MATRIX", 10, FAM_MTX, PIC_SOON, 0, {PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE}},
-    {"MACROS", 11, FAM_MTX, PIC_SOON, 1, {PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE}},
+    {"MATRIX 1", 10, FAM_MTX, PIC_MTX, 0, {MTP(0), MTP(1)}},
+    {"MATRIX 2", 10, FAM_MTX, PIC_MTX, 1, {MTP(2), MTP(3)}},
+    {"MATRIX 3", 10, FAM_MTX, PIC_MTX, 2, {MTP(4), MTP(5)}},
+    {"MATRIX 4", 10, FAM_MTX, PIC_MTX, 3, {MTP(6), MTP(7)}},
+    {"MACROS", 11, FAM_MTX, PIC_MAC, 0, {P_MAC, P_MAC + 1, P_MAC + 2, P_MAC + 3, P_MAC + 4, P_MAC + 5, P_MAC + 6,
+                                         P_MAC + 7}},
     {"FX 1", 12, FAM_FX, PIC_FX, 0, {P_CH_MIX, P_CH_RATE, P_CH_DEPTH, P_CH_MODE, P_PH_MIX, P_PH_RATE, P_PH_DEPTH, P_PH_FB}},
     {"FX 2", 12, FAM_FX, PIC_FX, 1, {P_DL_MIX, P_DL_TIME, P_DL_FB, P_DL_TONE, P_DL_MODE, P_TP_WOW, P_TP_FLUT, P_TP_SAT}},
     {"FX 3", 12, FAM_FX, PIC_FX, 2, {P_RV_MIX, P_RV_SIZE, P_RV_TONE, P_RV_MOD, P_RV_FREEZE, P_RV_SHIM, P_RV_PRE,
@@ -175,7 +197,9 @@ static const uint8_t PAD_FAM[NPAD] = {FAM_OSC, FAM_OSC, FAM_OSC, FAM_SHAPE, FAM_
 static const char *const SUB_TITLE[] = {"OSCILLATOR 1", "OSCILLATOR 2", "OSCILLATOR 3", "MUTATOR 1", "MUTATOR 2",
                                         "MIXER", "FILTER 1", "FILTER 2", "AMP", "ARPEGGIATOR", "ARP RHYTHM", "ENVELOPE 1 / AMP",
                                         "ENVELOPE 2 / FILTERS", "ENVELOPE 3", "ENVELOPE 4", "LFO 1 / FILTER 1",
-                                        "LFO 2", "LFO 3", "LFO 4", "MOD MATRIX", "MACROS", "CHORUS / PHASER",
+                                        "LFO 2", "LFO 3", "LFO 4", "MATRIX SLOTS 1 AND 2",
+                                        "MATRIX SLOTS 3 AND 4", "MATRIX SLOTS 5 AND 6", "MATRIX SLOTS 7 AND 8",
+                                        "MACROS: MATRIX SOURCES", "CHORUS / PHASER",
                                         "DELAY / TAPE", "REVERB / SHIMMER", "LO-FI / EQ / WIDTH",
                                         "VOICE"};
 _Static_assert(sizeof SUB_TITLE / sizeof SUB_TITLE[0] == sizeof PAGES / sizeof PAGES[0], "a subtitle a page");
@@ -256,6 +280,7 @@ static void param_text(int p, int v, char *b, int short_dest)
             text_cat(b, "FREE");
         break;
     case K_AVEL: text_cat(b, AV_NAME[(uint32_t)v % NAV]); break;
+    case K_MTSRC: text_cat(b, MS_NAME[(uint32_t)v % NMS]); break;
     case K_CHMODE: text_cat(b, CHM_NAME[(uint32_t)v % NCHM]); break;
     case K_DLMODE: text_cat(b, DLM_NAME[(uint32_t)v % NDLM]); break;
     case K_WIDTH: int_text((v * 100 + 32) / 64, b); text_cat(b, "%"); break;
@@ -600,6 +625,10 @@ static void midi_in(void)                /* the audio interrupt, before the engi
             eng_isr_sustain(d2 >= 64u);
         else if (ty == 0xB0u && d1 == 1u)
             eng_isr_wheel((int)d2);
+        else if (ty == 0xD0u)
+            eng_isr_pressure((int)d1);
+        else if (ty == 0xA0u)
+            eng_isr_pressure((int)d2);
     }
 }
 
@@ -1331,6 +1360,36 @@ static void pic_arp(uint16_t c)
     cv_text(8, 66, &FONT_XS, t, C_GRAY);
 }
 
+/* the matrix: all eight slots, the page's two lit (source > destination, amount; "x VIA" when scaled) */
+static void pic_matrix(int inst, uint16_t c)
+{
+    int k;
+    for (k = 0; k < NMT; k++) {
+        const int8_t *p = &weft_p[P_MT + 4 * k];
+        int32_t x = 8 + (k / 4) * 116, y = 4 + (k % 4) * 19;
+        int on = k / 2 == inst, used = p[MT_SRC] > MS_NONE && p[MT_DST] > D_NONE && p[MT_AMT];
+        char t[32];
+        t[0] = 0;
+        int_text(k + 1, t);
+        cv_text(x, y, &FONT_XS, t, on ? c : C_DIM);
+        t[0] = 0;
+        if (p[MT_SRC] > MS_NONE || p[MT_DST] > D_NONE) {
+            text_cat(t, MS_SHORT[(uint32_t)p[MT_SRC] % NMS]);
+            text_cat(t, ">");
+            text_cat(t, D_SHORT[(uint32_t)p[MT_DST] % ND]);
+        } else {
+            text_cat(t, "-");
+        }
+        cv_text(x + 12, y, &FONT_XS, t, on ? C_WHITE : used ? C_GRAY : C_DIM);
+        if (p[MT_AMT]) {
+            t[0] = 0;
+            signed_text(p[MT_AMT], t);
+            cv_text(x + 110 - text_w(&FONT_XS, t), y, &FONT_XS, t, on ? c : C_DIM);
+        }
+    }
+    cv_rect(120, 4, 1, 74, C_LINE);
+}
+
 static void pic_voice(uint16_t c)
 {
     char t[16];
@@ -1409,10 +1468,9 @@ static void draw_picture(void)
     case PIC_ARP: pic_arp(c); break;
     case PIC_FX: bars(pg->p, 4, c); break;
     case PIC_VOICE: pic_voice(c); break;
-    default:
-        cv_text(120 - text_w(&FONT_S, pg->title) / 2, 18, &FONT_S, pg->title, c);
-        cv_text(120 - text_w(&FONT_XS, "COMES IN THE NEXT VERSION") / 2, 46, &FONT_XS, "COMES IN THE NEXT VERSION", C_GRAY);
-        break;
+    case PIC_MTX: pic_matrix(pg->inst, c); break;
+    case PIC_MAC: bars(pg->p, 8, c); break;
+    default: break;
     }
     if (pop_on())
         draw_popup(c);

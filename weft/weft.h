@@ -45,11 +45,21 @@ enum {
     P_DL_MODE, P_TP_WOW, P_TP_FLUT, P_TP_SAT,
     P_RV_SHIM, P_RV_PRE, P_RV_LOCUT,
     P_LO_BITS, P_LO_RATE, P_EQ_LOW, P_EQ_MID, P_EQ_FREQ, P_EQ_HIGH, P_WIDTH,
-    NPARAM
+    /* (0.5) the mod matrix: 8 slots of 4 (source, destination, amount, via: a second source that scales it) */
+    P_MT, P_MT_END = P_MT + 4 * 8,
+    /* (0.5) the 8 macros: sources for the matrix */
+    P_MAC = P_MT_END, P_MAC_END = P_MAC + 8,
+    NPARAM = P_MAC_END
 };
 /* an envelope's and an LFO's own parameters, from its base */
 enum { E_DLY, E_ATK, E_HOLD, E_DEC, E_SUS, E_REL, E_DEST, E_AMT };
 enum { L_SHAPE, L_RATE, L_DLY, L_FADE, L_KEY, L_PHASE, L_DEST, L_DEPTH };
+/* a matrix slot's own parameters, and the matrix's sources */
+#define NMT 8
+#define NMAC 8
+enum { MT_SRC, MT_DST, MT_AMT, MT_VIA };
+enum { MS_NONE, MS_LFO1, MS_LFO2, MS_LFO3, MS_LFO4, MS_ENV1, MS_ENV2, MS_ENV3, MS_ENV4, MS_VEL, MS_KEY, MS_WHEEL,
+       MS_PRESS, MS_BEND, MS_RAND, MS_MAC1, NMS = MS_MAC1 + NMAC };
 
 enum { MUT_OFF, MUT_SYNC, MUT_BEND, MUT_PWM, MUT_MIRROR, MUT_FM, MUT_FOLD, MUT_CRUSH, NMUT };
 enum { MSRC_OTHER, MSRC_OSC3, NMSRC };          /* the FM mutator's source: the other wavetable, or oscillator 3 */
@@ -71,7 +81,11 @@ enum { DLM_PING, DLM_STEREO, DLM_MONO, NDLM };
 /* where an envelope or an LFO goes (phase 1's routing: one place each; the matrix comes later) */
 enum {
     D_NONE, D_PITCH, D_O1_PITCH, D_O2_PITCH, D_O1_POS, D_O2_POS, D_MUT1, D_MUT2,
-    D_CUT1, D_CUT2, D_RES1, D_NOISE, D_LEVEL, D_PAN, ND
+    D_CUT1, D_CUT2, D_RES1, D_NOISE, D_LEVEL, D_PAN,
+    D_MIX1, D_MIX2, D_MIX3,              /* (0.5) the oscillators' levels */
+    D_RVMIX, D_DLMIX,                    /* (0.5) the reverb's and the delay's mix: the whole sound's, from the LFOs,
+                                          * the wheel, pressure, bend and the macros (a voice's own sources count 0) */
+    ND
 };
 
 extern int8_t weft_p[NPARAM];            /* the sound, as the UI sets it */
@@ -100,6 +114,7 @@ void eng_overload(void);                 /* the render near its limit: the oldes
 void eng_isr_note_on(int note, int vel);
 void eng_isr_note_off(int note);
 void eng_isr_bend(int v14);              /* 0..16383, 8192 = none */
+void eng_isr_pressure(int v);            /* channel or key pressure, 0..127: a matrix source */
 void eng_isr_wheel(int v);               /* CC 1, 0..127: deepens LFO 1 */
 void eng_isr_sustain(int on);
 void eng_isr_all_off(void);
