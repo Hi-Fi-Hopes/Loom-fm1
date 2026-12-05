@@ -146,3 +146,17 @@ wait 20
 midi BE 28 00
 wait 30
 expect page 5
+# encoder bank 2: SELECT (CC 54) two steps = one page on; MIDI start = arp on, stop = off
+midi BE 36 41
+midi BE 36 41
+wait 30
+expect page 6
+midi FA 00 00
+wait 30
+expect arp 1
+midi FC 00 00
+wait 30
+expect arp 0
+# bank 2 ALGO (CC 53): cutoff
+midi BE 35 41
+wait 30

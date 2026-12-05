@@ -21,6 +21,8 @@
  * MIDI (docs: weft/README.md; the Launchkey custom mode in docs/launchkey):
  *   channel 15    the controller: pads = notes (or CCs) 36..51 (held while held), encoders 1..8 = CC 21..28, relative (64 none,
  *                 65.. up, ..63 down) or absolute (0..127: the change counts). Weft sends the pads' colours back on it
+ *   channel 15    encoder bank 2 = CC 52..59: PRESET, ALGO (cutoff), SELECT (pages), resonance, tempo, arp mode,
+ *                 reverb mix, delay mix. MIDI start / stop (any channel): the arpeggiator on / off
  *   other channels  the keyboard: notes, pitch bend (the VOICE page's BEND range), CC 1 deepens LFO 1, CC 64 sustain
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
@@ -486,13 +488,16 @@ static void preset_store(int w)          /* SAVE + white key w: the sound into U
 #define MIDI_CTL_CH 14u                  /* channel 15: the controller's pads and encoders */
 #define MI_PAD_NOTE 36u
 #define MI_ENC_CC 21u
+#define MI_ENC2_CC 52u                   /* encoder bank 2: the FM-1's own knobs and a few more */
 static volatile uint32_t mi_pad_held;                  /* pads held now (bit per pad) */
 static volatile uint8_t mi_pad_n[NPAD];                /* presses counted */
 static uint8_t mi_pad_seen[NPAD];
-static volatile int32_t mi_enc[8];                     /* turns counted */
-static int32_t mi_enc_seen[8];
-static uint8_t mi_enc_abs[8];                          /* 1: this encoder sends absolute values */
-static uint8_t mi_enc_last[8] = {255, 255, 255, 255, 255, 255, 255, 255};
+static volatile int32_t mi_enc[16];                    /* turns counted: bank 1 (the page), bank 2 (the panel) */
+static int32_t mi_enc_seen[16];
+static uint8_t mi_enc_abs[16];                         /* 1: this encoder sends absolute values */
+static uint8_t mi_enc_last[16] = {255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255};
+static volatile int32_t mi_arp_n, mi_arp_on;           /* MIDI start / stop: the arpeggiator on / off */
+static int32_t mi_arp_seen;
 static volatile int32_t mi_pc_n, mi_pc;
 static int32_t mi_pc_seen;
 
@@ -508,8 +513,8 @@ static void midi_ctl(uint32_t st, uint32_t d1, uint32_t d2)
         } else {
             mi_pad_held &= ~(1u << k);
         }
-    } else if (ty == 0xB0u && d1 >= MI_ENC_CC && d1 < MI_ENC_CC + 8u) {
-        uint32_t e = d1 - MI_ENC_CC;
+    } else if (ty == 0xB0u && ((d1 >= MI_ENC_CC && d1 < MI_ENC_CC + 8u) || (d1 >= MI_ENC2_CC && d1 < MI_ENC2_CC + 8u))) {
+        uint32_t e = d1 < MI_ENC2_CC ? d1 - MI_ENC_CC : d1 - MI_ENC2_CC + 8u;
         /* relative (64 = none, the Launchkey's: 65.. up, ..63 down, further from 64 when turned faster) until a
          * value far from 64 shows the encoder is absolute. The message that shows it moves nothing */
         if (!mi_enc_abs[e] && (d2 < 40u || d2 > 88u)) {
@@ -533,6 +538,11 @@ static void midi_in(void)                /* the audio interrupt, before the engi
     int port;
     while (plat_midi_in(&pkt, &port)) {
         uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = (pkt >> 24) & 0x7Fu, ty = st & 0xF0u;
+        if (st == 0xFAu || st == 0xFBu || st == 0xFCu) {   /* start / continue / stop: the arpeggiator */
+            mi_arp_on = st != 0xFCu;
+            mi_arp_n++;
+            continue;
+        }
         if (st >= 0xF0u || !(st & 0x80u))
             continue;
         if (ty == 0xC0u) {
@@ -897,6 +907,41 @@ static void lk_screen(void)
     lkx_drain();
 }
 
+/* encoder bank 2: 1 PRESET, 2 ALGO (filter 1's cutoff), 3 SELECT (the pages), 4 filter 1's resonance, 5 the tempo,
+ * 6 the arp's mode, 7 the reverb's mix, 8 the delay's mix. Lists take two of the controller's steps for one */
+static const int16_t BANK2_P[8] = {-1, P_F1_CUT, -1, P_F1_RES, P_A_TEMPO, P_A_MODE, P_RV_MIX, P_DL_MIX};
+static int32_t bank2_rest[8];
+static void bank2_turn(int k, int e)
+{
+    int p = BANK2_P[k], v, step;
+    if (p < 0 || PI[p].hi - PI[p].lo < 24) {
+        bank2_rest[k] += e;
+        step = bank2_rest[k] / 2;
+        bank2_rest[k] -= step * 2;
+        if (!step)
+            return;
+        if (k == 0) {
+            preset_recall(ui.preset + step);
+            return;
+        }
+        if (k == 2) {
+            set_page(ui.page + step);
+            return;
+        }
+        e = step;
+    } else if (e > 1 || e < -1) {
+        e *= 2;
+    }
+    v = clamp(weft_p[p] + e, PI[p].lo, PI[p].hi);
+    if (v == weft_p[p])
+        return;
+    weft_p[p] = (int8_t)v;
+    ui.edited = ui.dirty = 1;
+    ui.pop_p = p;
+    ui.pop_at = plat_ms();
+    ui.redraw |= 7;
+}
+
 static void input(void)
 {
     uint32_t keys, btn = plat_buttons(), k;
@@ -918,6 +963,22 @@ static void input(void)
         mi_enc_seen[k] = m;
         if (e)
             cell_turn((int)k, (int)e, 1);
+    }
+    for (k = 8; k < 16u; k++) {          /* encoder bank 2: the panel's knobs and a few more */
+        int32_t m = mi_enc[k];
+        e = m - mi_enc_seen[k];
+        mi_enc_seen[k] = m;
+        if (e)
+            bank2_turn((int)k - 8, (int)e);
+    }
+    if (mi_arp_n != mi_arp_seen) {
+        mi_arp_seen = mi_arp_n;
+        if (weft_p[P_A_ON] != (mi_arp_on != 0)) {
+            weft_p[P_A_ON] = (int8_t)(mi_arp_on != 0);
+            ui.edited = ui.dirty = 1;
+            app_say("ARP", weft_p[P_A_ON] ? "ON" : "OFF");
+            ui.redraw |= 7;
+        }
     }
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;

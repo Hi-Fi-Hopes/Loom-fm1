@@ -93,3 +93,13 @@ out), PINKY (alternates with the top note), THUMB (alternates with the bottom no
 note in a random octave), STRUM (the chord rolled upward), SPIRAL (up, each round starting one note higher).
 
 Saves from Weft 0.1 still load in 0.2: the new values take their defaults.
+
+## Encoder bank 2 (the FM-1's own knobs)
+
+Channel 15, CC 52 to 59, relative or absolute like bank 1:
+
+| Encoder | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Does | PRESET | ALGO (filter 1 cutoff) | SELECT (pages) | filter 1 resonance | tempo | arp mode | reverb mix | delay mix |
+
+MIDI start or continue turns the arpeggiator on, stop turns it off (any channel).
