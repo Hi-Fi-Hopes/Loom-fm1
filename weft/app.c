@@ -708,21 +708,21 @@ static void pad_lights(void)             /* the controller's pads: the module sh
  * display, 06 = its text; targets 15h..1Ch are the displays of the encoders that send CC 21..28, 20h the stationary
  * one). Sent only when a text changes, a few messages a frame, while someone listens on USB. */
 #define LK_TEXT 17
-#define SX_Q 1024u
-static uint8_t sx_q[SX_Q];
-static uint32_t sx_head, sx_tail;
+#define LKX_Q 1024u
+static uint8_t lkx_q[LKX_Q];
+static uint32_t lkx_head, lkx_tail;
 static char lk_sent[10][2][LK_TEXT];     /* what each display shows: encoders 0..7, 8 the stationary */
 static uint16_t lk_conf;                 /* displays configured since this link came up (bit per display) */
 static uint32_t lk_link = 0xFFFFFFFFu;
 static int lk_page = -1;                 /* the page the encoders' texts were last sent for */
 
-static int sx_room(void) { return (int)(SX_Q - (sx_head - sx_tail)); }
-static void sx_put(const uint8_t *b, uint32_t n)
+static int lkx_room(void) { return (int)(LKX_Q - (lkx_head - lkx_tail)); }
+static void lkx_put(const uint8_t *b, uint32_t n)
 {
     uint32_t i;
     for (i = 0; i < n; i++)
-        sx_q[(sx_head + i) & (SX_Q - 1u)] = b[i];
-    sx_head += n;
+        lkx_q[(lkx_head + i) & (LKX_Q - 1u)] = b[i];
+    lkx_head += n;
 }
 static void lk_send(uint32_t cmd, uint32_t target, int field, const char *text)
 {
@@ -737,16 +737,16 @@ static void lk_send(uint32_t cmd, uint32_t target, int field, const char *text)
         b[n++] = (uint8_t)(c >= 0x20 && c <= 0x7E ? c : ' ');
     }
     b[n++] = 0xF7;
-    if (sx_room() >= (int)n)
-        sx_put(b, n);
+    if (lkx_room() >= (int)n)
+        lkx_put(b, n);
 }
-static void sx_drain(void)               /* whole SysEx messages out as USB-MIDI packets (CIN 4 go on, 5..7 the end) */
+static void lkx_drain(void)               /* whole SysEx messages out as USB-MIDI packets (CIN 4 go on, 5..7 the end) */
 {
     uint32_t room = plat_midi_out_room(TO_USB);
-    while (sx_tail != sx_head && room > 4u) {
-        uint32_t left = sx_head - sx_tail, k, end = 0, pkt = 0;
+    while (lkx_tail != lkx_head && room > 4u) {
+        uint32_t left = lkx_head - lkx_tail, k, end = 0, pkt = 0;
         for (k = 0; k < 3u && k < left; k++) {
-            uint8_t c = sx_q[(sx_tail + k) & (SX_Q - 1u)];
+            uint8_t c = lkx_q[(lkx_tail + k) & (LKX_Q - 1u)];
             pkt |= (uint32_t)c << (8u * (k + 1u));
             if (c == 0xF7) {
                 end = k + 1u;
@@ -754,8 +754,8 @@ static void sx_drain(void)               /* whole SysEx messages out as USB-MIDI
             }
         }
         if (!end && k < 3u)
-            break;                       /* (a message not all queued yet: cannot happen, sx_put puts it whole) */
-        sx_tail += end ? end : 3u;
+            break;                       /* (a message not all queued yet: cannot happen, lkx_put puts it whole) */
+        lkx_tail += end ? end : 3u;
         plat_midi_out(pkt | (end ? 4u + end : 4u));
         room--;
     }
@@ -770,7 +770,7 @@ static void lk_text(int d, int field, const char *s)   /* the text of display d'
     for (i = 0; i < LK_TEXT && lk_sent[d][field][i] == t[i]; i++)
         if (!t[i])
             return;                      /* (the same text) */
-    if (sx_room() < 48)
+    if (lkx_room() < 48)
         return;                          /* (the queue full: next frame) */
     for (i = 0; i < LK_TEXT; i++)
         lk_sent[d][field][i] = t[i];
@@ -793,11 +793,11 @@ static void lk_screen(void)
             lk_sent[k][0][0] = lk_sent[k][1][0] = (char)0xFF;
     }
     for (k = 0; k < 9; k++)              /* each display: two lines, name and value (the encoders' shown as they turn) */
-        if (!(lk_conf >> k & 1u) && sx_room() >= 12) {
+        if (!(lk_conf >> k & 1u) && lkx_room() >= 12) {
             uint8_t b[10] = {0xF0, 0x00, 0x20, 0x29, 0x02, 0x13, 0x04, 0, 0, 0xF7};
             b[7] = (uint8_t)(k < 8 ? 0x15 + k : 0x20);
             b[8] = k < 8 ? 0x61 : 0x01;
-            sx_put(b, sizeof b);
+            lkx_put(b, sizeof b);
             lk_conf |= 1u << k;
         }
     for (k = 0; k < 8; k++) {
@@ -822,7 +822,7 @@ static void lk_screen(void)
         lk_sent[8][1][0] = (char)0xFF;
     lk_text(8, 1, t);
     lk_page = ui.page;
-    sx_drain();
+    lkx_drain();
 }
 
 static void input(void)
