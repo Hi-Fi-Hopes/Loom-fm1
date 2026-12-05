@@ -762,12 +762,14 @@ static void pad_lights(void)             /* the controller's pads: the module sh
     int k;
     if (ui.lights_page == ui.page && ui.lights_link == link)
         return;
-    if (plat_midi_out_room(TO_USB) < NPAD)
+    if (plat_midi_out_room(TO_USB) < 2 * NPAD)
         return;                          /* (nobody listening, or the queue busy: next frame) */
     for (k = 0; k < NPAD; k++) {
         int lit = k == PAGES[ui.page].pad;
         uint32_t c = FAM_PAD[PAD_FAM[k]][lit ? 0 : 1];
+        /* as a note and as a CC (the custom mode's pads are CCs; which one lights them is untested) */
         plat_midi_out(0x09u | (0x90u | MIDI_CTL_CH) << 8 | (MI_PAD_NOTE + (uint32_t)k) << 16 | c << 24);
+        plat_midi_out(0x0Bu | (0xB0u | MIDI_CTL_CH) << 8 | (MI_PAD_NOTE + (uint32_t)k) << 16 | c << 24);
     }
     ui.lights_page = ui.page;
     ui.lights_link = link;
