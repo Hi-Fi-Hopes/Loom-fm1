@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FM1 module map tester (Launchkey Mini MK4)</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #f6f6f3; color: #1d1d1f; margin: 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { margin: 4px 0 12px; color: #555; font-size: 14px; }
+  .board { background: #1e1f22; border-radius: 14px; padding: 18px; display: inline-block; }
+  .encs, .row { display: grid; grid-template-columns: repeat(8, 96px); gap: 10px; }
+  .encs { margin-bottom: 16px; }
+  .enc { color: #eee; text-align: center; font-size: 12px; }
+  .knob { width: 52px; height: 52px; border-radius: 50%; border: 3px solid #f2a516; margin: 0 auto 4px;
+          background: #34363a; position: relative; transition: border-color .1s; }
+  .knob i { position: absolute; left: 50%; top: 50%; width: 3px; height: 20px; background: #fff;
+            transform-origin: 50% 0; margin-left: -1.5px; }
+  .knob.hit { border-color: #fff; }
+  .row { margin-top: 10px; }
+  .pad { height: 70px; border-radius: 8px; color: #fff; font-weight: 600; font-size: 14px; display: flex;
+         flex-direction: column; align-items: center; justify-content: center; opacity: .55;
+         border: 3px solid transparent; }
+  .pad small { font-weight: 400; font-size: 11px; opacity: .85; }
+  .pad.on { opacity: 1; border-color: #fff; }
+  .pad.seen { opacity: .9; }
+  #status { font-weight: 600; }
+  #log { font: 12px ui-monospace, monospace; background: #fff; border: 1px solid #ddd; border-radius: 8px;
+         padding: 8px; height: 180px; overflow: auto; width: 830px; margin-top: 14px; white-space: pre; }
+  .warn { color: #b00020; }
+  button { font-size: 14px; padding: 6px 12px; }
+</style>
+</head>
+<body>
+<h1>FM1 module map tester</h1>
+<p>Plug the Launchkey Mini MK4 into this computer by USB, select the FM1 Modules and FM1 Encoders custom modes,
+then press pads and turn encoders. Needs Chrome or Edge (Web MIDI).</p>
+<p>Status: <span id="status">not started</span> <button id="go">Start MIDI</button></p>
+<div class="board">
+  <div class="encs" id="encs"></div>
+  <div class="row" id="top"></div>
+  <div class="row" id="bottom"></div>
+</div>
+<div id="log"></div>
+<script>
+const CH = 15, CC0 = 21;
+const COL = { osc: '#2d5aa8', shape: '#6a45a8', filt: '#e8900c', mod: '#24803f', mtx: '#a08516', fx: '#1a8076', page: '#8a8a8a' };
+const PADS = [
+  ['OSC 1', '', 'osc'], ['OSC 2', '', 'osc'], ['OSC 3', '+ noise', 'osc'], ['MUTATE', '1 / 2', 'shape'],
+  ['MIXER', '', 'shape'], ['FILTER', '1 / 2', 'filt'], ['AMP', '', 'filt'], ['ARP', '', 'fx'],
+  ['ENV', '1 > 4', 'mod'], ['LFO', '1 > 4', 'mod'], ['MATRIX', '16 slots', 'mtx'], ['MACROS', 'home', 'mtx'],
+  ['FX', 'pre/dly/rev', 'fx'], ['VOICE', 'glide, poly', 'shape'], ['PAGE <', '', 'page'], ['PAGE >', '', 'page'],
+];
+const padEls = [], encEls = [], encVal = Array(8).fill(64), encLast = Array(8).fill(null);
+PADS.forEach(([name, sub, g], i) => {
+  const d = document.createElement('div');
+  d.className = 'pad'; d.style.background = COL[g];
+  d.innerHTML = `${name}<small>${sub || '&nbsp;'}</small><small>CC ${36 + i}</small>`;
+  document.getElementById(i < 8 ? 'top' : 'bottom').appendChild(d); padEls.push(d);
+});
+for (let i = 0; i < 8; i++) {
+  const d = document.createElement('div');
+  d.className = 'enc';
+  d.innerHTML = `<div class="knob"><i></i></div>CC ${CC0 + i}<br><span>-</span>`;
+  document.getElementById('encs').appendChild(d); encEls.push(d);
+}
+const logEl = document.getElementById('log');
+function log(t, warn) {
+  const line = document.createElement('div');
+  line.textContent = t; if (warn) line.className = 'warn';
+  logEl.prepend(line);
+  while (logEl.childNodes.length > 200) logEl.lastChild.remove();
+}
+function drawEnc(i, mode) {
+  const v = Math.max(0, Math.min(127, encVal[i]));
+  encEls[i].querySelector('i').style.transform = `rotate(${180 + (v / 127) * 270 - 135}deg)`;
+  encEls[i].querySelector('span').textContent = `${v} ${mode}`;
+  const k = encEls[i].querySelector('.knob'); k.classList.add('hit');
+  clearTimeout(k._t); k._t = setTimeout(() => k.classList.remove('hit'), 150);
+}
+function onMsg(e) {
+  const [st, d1, d2] = e.data; const type = st & 0xf0, ch = (st & 0x0f) + 1;
+  if (type === 0xf0 || st >= 0xf8) return;
+  const hex = Array.from(e.data, b => b.toString(16).padStart(2, '0')).join(' ');
+  const padNote = (type === 0x90 || type === 0x80) && d1 >= 36 && d1 <= 51;
+  const padCC = type === 0xb0 && d1 >= 36 && d1 <= 51;
+  const isPad = padNote || padCC;
+  const isEnc = type === 0xb0 && d1 >= CC0 && d1 < CC0 + 8;
+  if ((isPad || isEnc) && ch !== CH) { log(`${hex}  ch ${ch}: right number, but channel should be ${CH}`, true); return; }
+  if (ch === CH && isPad) {
+    const i = d1 - 36, on = (type === 0x90 || type === 0xb0) && d2 > 0;
+    padEls[i].classList.toggle('on', on); padEls[i].classList.add('seen');
+    log(`${hex}  ch ${ch}  ${PADS[i][0]} ${on ? 'pressed' : 'released'} (${padCC ? 'CC' : 'note'} ${d1} = ${d2})`);
+  } else if (ch === CH && isEnc) {
+    const i = d1 - CC0;
+    // Relative streams sit near 64 (63, 65, 66...). Absolute values move one by one across 0-127.
+    const rel = encLast[i] === null ? (d2 >= 58 && d2 <= 70 && d2 !== 64) : (Math.abs(d2 - 64) <= 6 && Math.abs(encLast[i] - 64) <= 6);
+    if (rel) encVal[i] += d2 - 64; else encVal[i] = d2;
+    encVal[i] = Math.max(0, Math.min(127, encVal[i])); encLast[i] = d2;
+    drawEnc(i, rel ? '(relative)' : '(absolute)');
+    log(`${hex}  ch ${ch}  encoder ${i + 1} CC ${d1} = ${d2}${rel ? ` (relative ${d2 - 64 > 0 ? '+' : ''}${d2 - 64})` : ''}`);
+  } else if (type === 0x90 || type === 0x80) {
+    log(`${hex}  ch ${ch}  note ${d1} ${type === 0x90 && d2 ? 'on' : 'off'}${ch === 1 ? ' (key)' : ''}`, ch === CH);
+  } else {
+    log(`${hex}  ch ${ch}`, ch === CH);
+  }
+}
+document.getElementById('go').onclick = async () => {
+  const s = document.getElementById('status');
+  if (!navigator.requestMIDIAccess) { s.textContent = 'this browser has no Web MIDI. Use Chrome or Edge.'; return; }
+  try {
+    const m = await navigator.requestMIDIAccess();
+    const hook = () => {
+      const names = [];
+      m.inputs.forEach(inp => { inp.onmidimessage = onMsg; names.push(inp.name); });
+      s.textContent = names.length ? 'listening to ' + names.join(', ') : 'no MIDI inputs found. Is the Launchkey plugged in?';
+    };
+    hook(); m.onstatechange = hook;
+  } catch (err) { s.textContent = 'MIDI access refused: ' + err.message; }
+};
+</script>
+</body>
+</html>
