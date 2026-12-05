@@ -1,0 +1,346 @@
+# Weft 0.2: every arp mode, the arp's second page, and every effect at full, recorded (fx_arp.wav)
+wait 100
+wav fx_arp.wav
+midi 90 3C 64
+midi 90 40 64
+midi 90 43 64
+midi 90 47 64
+# ARP page, on, two octaves
+midi 9E 2B 7F
+midi 8E 2B 00
+wait 20
+expect page 9
+midi BE 15 41
+midi BE 15 41
+wait 20
+expect arp 1
+midi BE 18 41
+midi BE 18 41
+midi BE 1A 50
+midi BE 1A 50
+wait 300
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+# the next mode
+midi BE 16 41
+midi BE 16 41
+wait 400
+expect p115 21
+# ARP 2: ratchet 3x, chance 70%, length 5, accent
+midi 9E 2B 7F
+midi 8E 2B 00
+wait 20
+expect page 10
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 16 3C
+midi BE 16 3C
+midi BE 16 3C
+midi BE 17 45
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+wait 1500
+expect p134 2
+expect p137 2
+# arp mode back to STRUM then off: chords and strums
+midi 9E 2B 7F
+midi 8E 2B 00
+wait 20
+# FX 1..4: every value up
+midi 9E 30 7F
+midi 8E 30 00
+wait 20
+expect page 21
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+wait 1500
+midi 9E 30 7F
+midi 8E 30 00
+wait 20
+expect page 22
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+wait 1500
+midi 9E 30 7F
+midi 8E 30 00
+wait 20
+expect page 23
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+wait 1500
+midi 9E 30 7F
+midi 8E 30 00
+wait 20
+expect page 24
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+wait 1500
+shot fx4.png
+expect p156 127
+expect peak_db_max 0.5
+midi 80 3C 00
+midi 80 40 00
+midi 80 43 00
+midi 80 47 00
+wait 3000
+wavstop

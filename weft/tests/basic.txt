@@ -50,7 +50,7 @@ wait 20
 midi 9E 2C 7F
 midi 8E 2C 00
 wait 30
-expect page 12
+expect page 13
 shot env3.png
 # an absolute encoder: encoder 3 (CC 23) sends 100, then 110: +10 (ENV 3's HOLD, 0 -> 10)
 midi BE 17 64
@@ -58,17 +58,20 @@ wait 20
 midi BE 17 6E
 wait 30
 expect p61 20
-# the panel: FX twice is FX 2, SEQ swaps K1..K4 to the bottom row
-tap FX
-wait 30
-expect page 20
+# the panel: FX three times is FX 3 (the reverb), SEQ swaps K1..K4 to the bottom row
 tap FX
 wait 30
 expect page 21
+tap FX
+wait 30
+expect page 22
+tap FX
+wait 30
+expect page 23
 tap SEQ
 wait 30
 expect row 1
-# K1 on the bottom row of FX 2: FREEZE on
+# K1 on the bottom row of FX 3: FREEZE on
 turn K1 1
 wait 30
 expect p133 1
@@ -126,7 +129,7 @@ wait 30
 midi 9E 31 7F
 midi 8E 31 00
 wait 30
-expect page 22
+expect page 25
 shot voice.png
 # SAVE held + white key 1: USER 1
 press SAVE

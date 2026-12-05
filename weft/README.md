@@ -19,12 +19,12 @@ has not run on an FM-1 yet. The mod matrix and the macros come in phase 2: their
 | 5 | MIXER | 1 | osc 1, osc 2, osc 3, noise, ring, drive, stereo spread, filter route |
 | 6 | FILTER | 2 | filter 1: type (LP12, LP24, BP, HP, notch), cutoff, res, drive, env amount, key track, LFO 1 amount, velocity; filter 2: type (off, LP, BP, HP), cutoff, res, route (series or parallel), env amount, key track |
 | 7 | AMP | 1 | level, velocity, pan, spread, and ENV 1's attack, decay, sustain, release |
-| 8 | ARP | 1 | on, mode (up, down, up-down, order, random, chord), division, octaves, gate, tempo, latch, swing |
+| 8 | ARP | 2 | on, mode, division, octaves, gate, tempo, latch, swing; ARP 2: ratchet (1-4x), chance, length (free or 1-16 steps), velocity (played, fixed, accent, rise, random) |
 | 9 | ENV | 4 | delay, attack, hold, decay, sustain, release, destination, amount. ENV 1 is the amp's, ENV 2 the filters' |
 | 10 | LFO | 4 | shape (sine, tri, saw up, saw down, square, S+H, drift), rate, delay, fade in, key sync, phase, destination, depth |
 | 11 | MATRIX | 1 | phase 2 |
 | 12 | MACROS | 1 | phase 2 |
-| 13 | FX | 2 | chorus (mix, rate, depth), delay (mix, time, feedback, tone); reverb (mix, size, tone, mod, freeze) |
+| 13 | FX | 4 | FX 1: chorus (mix, rate, depth, mode: chorus, ensemble, flanger, vibrato), phaser (mix, rate, depth, feedback); FX 2: delay (mix, time, feedback, tone, mode: ping, stereo, mono), tape (wow, flutter, saturate); FX 3: reverb (mix, size, tone, mod, freeze, shimmer, pre-delay, low cut); FX 4: lo-fi (bits, decimate), width, EQ (low, mid, mid freq, high) |
 | 14 | VOICE | 1 | mode (poly, mono, legato), glide, bend range, drift, voices (1-8), transpose, tune, and the audio load |
 | 15 | PAGE < | | the page before |
 | 16 | PAGE > | | the page after |
@@ -56,9 +56,9 @@ Novation Components is in `docs/launchkey/`.
 | GLO | MIXER |
 | SEL | FILTER 1 > 2 |
 | REC | AMP |
-| ARP | ARP |
+| ARP | ARP > ARP 2 |
 | ENV, LFO | ENV 1-4, LFO 1-4 |
-| FX | FX 1 > 2 |
+| FX | FX 1 > 2 > 3 > 4 |
 | SELECT | every page in turn (MATRIX, MACROS and VOICE too) |
 | SEQ | K1-K4 turn the top row or the bottom row of the grid (the row lit on screen) |
 | K1-K4 | that row's four values |
@@ -83,3 +83,13 @@ Before flashing anything, back up the whole flash with [M-Flasher](https://githu
 ## Licence
 
 MPL-2.0, as Loom, fm1-base and felucca-bsp.
+
+## Arpeggiator modes
+
+UP, DOWN, UP DOWN (ends once), ORDER (as played), RANDOM, CHORD, DOWN UP, UP DOWN+ (ends twice), REV ORDER, WALK (a
+random step up or down), SHUFFLE (each note once a round, new order each round), CONVERGE (outside in), DIVERGE (inside
+out), PINKY (alternates with the top note), THUMB (alternates with the bottom note), SKIP (1 3 2 4 ...), CRAWL (1 2 3, 2 3
+4, ...), OCT ECHO (each note then its octave), BASS CHORD (the lowest note, then the rest as a chord), RAND OCT (up, each
+note in a random octave), STRUM (the chord rolled upward), SPIRAL (up, each round starting one note higher).
+
+Saves from Weft 0.1 still load in 0.2: the new values take their defaults.

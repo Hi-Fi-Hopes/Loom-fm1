@@ -498,13 +498,28 @@ static void take_queue(void)
 }
 
 /* ------------------------------------------------------- arpeggiator --- */
+/* Each step picks from the held notes spread over the octaves (lowest first; ORDER and REV ORDER keep the order they
+ * were played in). A mode is a pattern over that list; RATCHET repeats a step 1..4 times within it, CHANCE skips steps,
+ * LENGTH starts the pattern again after that many steps, VELOCITY says how hard each step plays. */
 static const float ARP_DIV[NARP_DIV] = {4.0f, 2.0f, 4.0f / 3.0f, 1.0f, 2.0f / 3.0f, 0.5f};   /* in 16ths */
 static uint32_t arp_pos, arp_len, arp_n;
-static int arp_idx, arp_dir = 1;
+static int arp_idx, arp_walk, arp_cnt;
 static uint8_t arp_on_was;
+#define ARP_MAXN (NHELD * 4)
+static uint8_t arp_perm[ARP_MAXN];       /* SHUFFLE: this round's order */
+static int arp_perm_n;
+static uint8_t last_note[NHELD + 1], last_vel[NHELD + 1];
+static int last_n;                       /* the step's notes (what a ratchet plays again) */
+static int rat_left;                     /* ratchet repeats still to play in this step */
+static uint32_t rat_len, rat_pos;
+static uint8_t strum_note[NHELD], strum_vel[NHELD];
+static int strum_n, strum_i;             /* STRUM: the chord's notes still to come, one every STRUM_GAP samples */
+static int32_t strum_wait, strum_gate;
+#define STRUM_GAP 700
 
 static float tempo_bpm(void) { return 60.0f + (float)weft_p[P_A_TEMPO]; }
 static float sixteenth(void) { return WEFT_SR * 60.0f / tempo_bpm() / 4.0f; }
+static uint32_t rnd(uint32_t n) { (void)noise(); return n ? (rng >> 8) % n : 0u; }
 
 static uint32_t arp_step_len(void)
 {
@@ -513,66 +528,206 @@ static uint32_t arp_step_len(void)
     return (uint32_t)(len * (arp_n & 1u ? 1.0f - sw : 1.0f + sw));
 }
 
-static int sorted_note(int i)            /* the i-th lowest note held */
+static void sorted_notes(uint8_t *s, uint8_t *v)   /* the notes held, lowest first, with their velocities */
 {
-    uint8_t s[NHELD];
     int a, b, n = nheld;
-    for (a = 0; a < n; a++)
+    for (a = 0; a < n; a++) {
         s[a] = held[a];
+        v[a] = held_vel[a];
+    }
     for (a = 1; a < n; a++)
         for (b = a; b > 0 && s[b - 1] > s[b]; b--) {
-            uint8_t t = s[b];
+            uint8_t t = s[b], u = v[b];
             s[b] = s[b - 1];
+            v[b] = v[b - 1];
             s[b - 1] = t;
+            v[b - 1] = u;
         }
-    return s[i % n];
+}
+
+/* the pattern's length over t notes, and its idx-th entry (*up: an octave more, OCT ECHO) */
+static int pat_len(int mode, int t)
+{
+    switch (mode) {
+    case AM_UPDOWN: case AM_DOWNUP: return t > 1 ? 2 * t - 2 : 1;
+    case AM_UPDOWN2: case AM_OCTECHO: return 2 * t;
+    case AM_PINKY: case AM_THUMB: return t > 1 ? 2 * (t - 1) : 1;
+    case AM_SKIP: return t > 2 ? 2 * (t - 2) : t;
+    case AM_CRAWL: return t > 2 ? 3 * (t - 2) : t;
+    case AM_SPIRAL: return t * t;
+    default: return t;
+    }
+}
+static int converge(int i, int t) { return i & 1 ? t - 1 - i / 2 : i / 2; }
+static int pat_at(int mode, int t, int i, int *up)
+{
+    *up = 0;
+    switch (mode) {
+    case AM_DOWN: case AM_REVORDER: return t - 1 - i;
+    case AM_UPDOWN: return i < t ? i : 2 * t - 2 - i;
+    case AM_DOWNUP: return t - 1 - (i < t ? i : 2 * t - 2 - i);
+    case AM_UPDOWN2: return i < t ? i : 2 * t - 1 - i;
+    case AM_CONVERGE: return converge(i, t);
+    case AM_DIVERGE: return converge(t - 1 - i, t);
+    case AM_PINKY: return t < 2 ? 0 : i & 1 ? t - 1 : i / 2;
+    case AM_THUMB: return t < 2 ? 0 : i & 1 ? i / 2 + 1 : 0;
+    case AM_SKIP: return t > 2 ? i / 2 + (i & 1) * 2 : i;
+    case AM_CRAWL: return t > 2 ? i / 3 + i % 3 : i;
+    case AM_OCTECHO: *up = i & 1; return i / 2;
+    case AM_SPIRAL: return (i % t + i / t) % t;
+    default: return i;
+    }
+}
+
+static int arp_vel(int v, int step, int len)
+{
+    switch (weft_p[P_A_VEL]) {
+    case AV_FIXED: return 100;
+    case AV_ACCENT: return step % 4 == 0 ? 127 : 76;
+    case AV_RISE: return 50 + (len > 1 ? 77 * step / (len - 1) : 77);
+    case AV_RANDOM: return 45 + (int)rnd(83);
+    default: return v;
+    }
+}
+
+static int fold_note(int note)
+{
+    while (note > 127)
+        note -= 12;
+    return note;
+}
+
+static void arp_play(int32_t gate)       /* the step's notes, now */
+{
+    int i;
+    for (i = 0; i < last_n && i < nvoice_live; i++)
+        voice_start(last_note[i], (float)last_vel[i] / 127.0f, gate, 0);
+}
+
+static int32_t arp_gate(uint32_t len)
+{
+    int32_t g = (int32_t)((float)len * (0.05f + 0.95f * u7(weft_p[P_A_GATE])));
+    return g < 64 ? 64 : g;
 }
 
 static void arp_fire(void)
 {
-    int n = nheld, oct = 1 + weft_p[P_A_OCT], total = n * oct, mode = weft_p[P_A_MODE], i, note;
+    uint8_t s[NHELD], sv[NHELD];
+    int n = nheld, oct = 1 + weft_p[P_A_OCT], mode = weft_p[P_A_MODE], t, len, i, k, up = 0, rat;
     int32_t gate;
     if (!n)
         return;
-    gate = (int32_t)((float)arp_len * (0.05f + 0.95f * u7(weft_p[P_A_GATE])));
-    if (gate < 64)
-        gate = 64;
-    weft_view.arp_step++;
-    if (mode == AM_CHORD) {
-        int o = arp_idx % oct;
-        for (i = 0; i < n && i < nvoice_live; i++)
-            voice_start(held[i] + 12 * o, (float)held_vel[i] / 127.0f, gate, 0);
-        arp_idx = (arp_idx + 1) % oct;
-        return;
-    }
-    if (arp_idx >= total)
+    rat = 1 + weft_p[P_A_RATCH];
+    rat_len = arp_len / (uint32_t)rat;
+    rat_left = rat - 1;
+    rat_pos = 0;
+    gate = arp_gate(rat > 1 ? rat_len : arp_len);
+    if (weft_p[P_A_LEN] && arp_cnt >= weft_p[P_A_LEN]) {   /* LENGTH: the pattern from its start again */
+        arp_cnt = 0;
         arp_idx = 0;
-    switch (mode) {
-    case AM_DOWN: i = total - 1 - arp_idx; break;
-    case AM_RANDOM: i = (int)((rng >> 8) % (uint32_t)total); (void)noise(); break;
-    default: i = arp_idx; break;
+        arp_walk = 0;
+        arp_perm_n = 0;
     }
-    note = (mode == AM_ORDER ? held[i % n] : sorted_note(i % n)) + 12 * (i / n);
-    if (note > 127)
-        note -= 12 * ((note - 116) / 12 + 1);
-    voice_start(note, (float)held_vel[i % n] / 127.0f, gate, 0);
-    if (mode == AM_UPDOWN && total > 1) {   /* up then down, the ends once each */
-        arp_idx += arp_dir;
-        if (arp_idx >= total - 1)
-            arp_dir = -1;
-        if (arp_idx <= 0)
-            arp_dir = 1;
+    arp_cnt++;
+    if (mode == AM_ORDER || mode == AM_REVORDER) {
+        for (i = 0; i < n; i++) {
+            s[i] = held[i];
+            sv[i] = held_vel[i];
+        }
     } else {
+        sorted_notes(s, sv);
+    }
+    t = n * oct;
+    last_n = 0;
+    if (mode == AM_CHORD || mode == AM_BASSCHORD || mode == AM_STRUM) {
+        int o, from = 0, to = n;
+        len = mode == AM_BASSCHORD ? 2 * oct : oct;
+        if (arp_idx >= len)
+            arp_idx = 0;
+        o = mode == AM_BASSCHORD ? arp_idx / 2 : arp_idx;
+        if (mode == AM_BASSCHORD && n > 1) {    /* the lowest note, then the rest of the chord */
+            if (arp_idx & 1)
+                from = 1;
+            else
+                to = 1;
+        }
+        for (i = from; i < to; i++) {
+            last_note[last_n] = (uint8_t)fold_note(s[i] + 12 * o);
+            last_vel[last_n++] = (uint8_t)arp_vel(sv[i], arp_idx, len);
+        }
+        arp_idx++;
+    } else {
+        if (mode == AM_RANDOCT)
+            t = n;
+        len = pat_len(mode, t);
+        if (arp_idx >= len)
+            arp_idx = 0;
+        switch (mode) {
+        case AM_RANDOM: k = (int)rnd((uint32_t)t); break;
+        case AM_WALK:                    /* a step up or down, or stay, bouncing off the ends */
+            arp_walk += (int)rnd(3) - 1;
+            if (arp_walk < 0)
+                arp_walk = t > 1 ? 1 : 0;
+            if (arp_walk >= t)
+                arp_walk = t > 1 ? t - 2 : 0;
+            k = arp_walk;
+            break;
+        case AM_SHUFFLE:                 /* every note once a round, in a new order each round */
+            if (arp_perm_n != t || arp_idx == 0) {
+                for (i = 0; i < t; i++)
+                    arp_perm[i] = (uint8_t)i;
+                for (i = t - 1; i > 0; i--) {
+                    int j = (int)rnd((uint32_t)i + 1u);
+                    uint8_t x = arp_perm[i];
+                    arp_perm[i] = arp_perm[j];
+                    arp_perm[j] = x;
+                }
+                arp_perm_n = t;
+            }
+            k = arp_perm[arp_idx % t];
+            break;
+        default: k = pat_at(mode, t, arp_idx, &up); break;
+        }
+        if (k < 0)
+            k = 0;
+        if (k >= t)
+            k = t - 1;
+        i = k % n;
+        last_note[0] = (uint8_t)fold_note(s[i] + 12 * (mode == AM_RANDOCT ? (int)rnd((uint32_t)oct) : k / n) + 12 * up);
+        last_vel[0] = (uint8_t)arp_vel(sv[i], arp_idx, len);
+        last_n = 1;
         arp_idx++;
     }
+    if (weft_p[P_A_CHANCE] < 100 && (int)rnd(100) >= weft_p[P_A_CHANCE]) {   /* CHANCE: this step rests */
+        last_n = 0;
+        rat_left = 0;
+        return;
+    }
+    weft_view.arp_step++;
+    if (mode == AM_STRUM) {              /* the chord rolled upward */
+        for (i = 0; i < last_n; i++) {
+            strum_note[i] = last_note[i];
+            strum_vel[i] = last_vel[i];
+        }
+        strum_n = last_n;
+        strum_i = 0;
+        strum_wait = 0;
+        strum_gate = gate;
+        rat_left = 0;
+        return;
+    }
+    arp_play(gate);
 }
 
 static void arp_restart(void)
 {
     arp_idx = 0;
-    arp_dir = 1;
+    arp_walk = 0;
+    arp_cnt = 0;
+    arp_perm_n = 0;
     arp_n = 0;
     arp_pos = 0;
+    strum_n = 0;
     arp_len = arp_step_len();
     arp_fire();
 }
@@ -590,6 +745,7 @@ static void arp_block(uint32_t n)        /* once a block: whole-block steps are 
             if (latched || !keys_down)
                 nheld = 0;
             latched = 0;
+            strum_n = 0;
         }
         arp_on_was = 0;
         return;
@@ -604,9 +760,28 @@ static void arp_block(uint32_t n)        /* once a block: whole-block steps are 
         if (!keys_down)
             nheld = 0;
     }
-    if (!nheld)
+    if (!nheld) {
+        strum_n = 0;
         return;
+    }
+    if (strum_i < strum_n) {             /* STRUM's next note */
+        strum_wait -= (int32_t)n;
+        if (strum_wait <= 0) {
+            if (strum_i < nvoice_live)
+                voice_start(strum_note[strum_i], (float)strum_vel[strum_i] / 127.0f, strum_gate, 0);
+            strum_i++;
+            strum_wait += STRUM_GAP;
+        }
+    }
     arp_pos += n;
+    if (rat_left > 0) {                  /* RATCHET: the step again */
+        rat_pos += n;
+        if (rat_pos >= rat_len) {
+            rat_pos -= rat_len;
+            rat_left--;
+            arp_play(arp_gate(rat_len));
+        }
+    }
     if (arp_pos >= arp_len) {
         arp_pos -= arp_len;
         arp_n++;
@@ -658,11 +833,15 @@ static void lfos_tick(float dt)          /* once a sub-block: each LFO's value, 
 }
 
 /* ------------------------------------------------------------ effects --- */
-/* the bus runs through a stereo chorus, a tempo-synced ping-pong delay (at half rate: darker repeats, half the RAM), and
- * a 4-line feedback-delay-network reverb that the delay feeds too (Loom's, with a rate and depth for the chorus, a tone
- * for the delay, the reverb's wobble, and FREEZE: the reverb holds what it has, nothing new in) */
+/* The bus, in order: lo-fi (bits, sample rate), phaser, chorus (chorus / ensemble / flanger / vibrato), tape (wow,
+ * flutter, saturation), a tempo-synced delay (ping-pong / stereo / mono, at half rate: darker repeats, half the RAM),
+ * the reverb (pre-delay, low cut, a 4-line feedback delay network with a wobble, FREEZE, and SHIMMER: an octave up fed
+ * back into it), then a 3-band EQ and stereo width. Each one costs nothing while it is off. */
 #define CH_N 2048u
 #define DL_N 32768u
+#define TP_N 1024u
+#define SH_N 4096u
+#define PRE_N 8192u
 #define RV_LINES 4
 static const uint16_t RV_LEN[RV_LINES] = {2203, 2797, 3307, 3911};
 #define RV_MAXLEN 3968u
@@ -671,8 +850,13 @@ static float ch_buf[2][CH_N] PLAT_POOL;
 static int16_t dl_buf[2][DL_N] PLAT_POOL;
 static float rv_buf[RV_LINES][RV_MAXLEN] PLAT_POOL;
 static float ap_buf[4][384] PLAT_POOL;
-static uint32_t ch_w, dl_w, rv_w, ap_w[4];
+static float tp_buf[2][TP_N] PLAT_POOL;
+static int16_t sh_buf[SH_N] PLAT_POOL;
+static int16_t pre_buf[PRE_N] PLAT_POOL;
+static uint32_t ch_w, dl_w, rv_w, ap_w[4], tp_w, sh_w, pre_w;
 static float ch_ph, dl_lp[2], dl_out[2], dl_prev[2], dl_in_acc, rv_lp[RV_LINES], rv_mod_ph;
+static float ph_ph, ph_z[2][6], ph_fbk[2], tp_ph[2], tp_sat_lp[2], lo_hold[2], lo_cnt, sh_rd, sh_out, rv_hp;
+static float eq_lo[2], eq_hi[2], eq_b[2], eq_l[2];
 static uint8_t dl_half;
 static const float DL_DIV[NDLY_DIV] = {1.0f, 4.0f / 3.0f, 2.0f, 3.0f, 4.0f, 8.0f / 3.0f, 6.0f, 8.0f};
 
@@ -687,20 +871,40 @@ static inline float frac_read(const float *b, uint32_t n, uint32_t w, float d)
     u = p - (float)i;
     return b[(uint32_t)i % n] + (b[(uint32_t)(i + 1) % n] - b[(uint32_t)i % n]) * u;
 }
+static inline float frac_read16(const int16_t *b, uint32_t n, uint32_t w, float d)   /* n a power of 2 */
+{
+    float p = (float)w - d, u;
+    int32_t i;
+    if (p < 0.0f)
+        p += (float)n;
+    i = (int32_t)p;
+    u = p - (float)i;
+    return ((float)b[(uint32_t)i & (n - 1u)] * (1.0f - u) + (float)b[(uint32_t)(i + 1) & (n - 1u)] * u) *
+           (1.0f / 16384.0f);
+}
+static inline int16_t to16(float x) { return (int16_t)(fm_clampf(x, -1.99f, 1.99f) * 16384.0f); }
 
 typedef struct {
-    float ch_mix, ch_d0, ch_d1, dl_mix, dl_fb, dl_damp, rv_mix, rv_g[RV_LINES], rv_damp, rv_in, rv_mod;
+    float ch_mix, ch_d0, ch_d1, ch_d2, ch_fb, ch_dry, dl_mix, dl_fb, dl_damp, rv_mix, rv_g[RV_LINES], rv_damp, rv_in,
+        rv_mod;
+    float ph_mix, ph_a, ph_fb, tp_d[2], tp_sat, tp_gain, lo_q, lo_step, sh_amt, rv_pre, rv_hp, eq_gl, eq_gm, eq_gh,
+        eq_f, width;
     uint32_t dl_len;
+    uint8_t ch_mode, dl_mode, tape, lofi, eq;
 } fxc_t;
+
+static float db_gain(int v) { return fm_exp2f((float)v * (12.0f / 64.0f) * 0.16609640f); }   /* -64..63: ±12 dB */
 
 static void fx_coefs(fxc_t *c)
 {
     float len, t60, depth;
     int i, freeze = weft_p[P_RV_FREEZE] != 0;
     c->ch_mix = u7(weft_p[P_CH_MIX]);
+    c->ch_mode = (uint8_t)weft_p[P_CH_MODE];
     c->dl_mix = u7(weft_p[P_DL_MIX]) * 0.8f;
     c->dl_fb = u7(weft_p[P_DL_FB]) * 0.92f;
     c->dl_damp = 0.15f + 0.8f * u7(weft_p[P_DL_TONE]);
+    c->dl_mode = (uint8_t)weft_p[P_DL_MODE];
     len = sixteenth() * DL_DIV[(uint32_t)weft_p[P_DL_TIME] % NDLY_DIV] * 0.5f;
     while (len > (float)(DL_N - 4u))
         len *= 0.5f;
@@ -712,29 +916,143 @@ static void fx_coefs(fxc_t *c)
     c->rv_damp = freeze ? 1.0f : 0.12f + 0.83f * u7(weft_p[P_RV_TONE]);
     c->rv_in = freeze ? 0.0f : 1.0f;
     c->rv_mod = 1.0f + 14.0f * u7(weft_p[P_RV_MOD]);
+    c->sh_amt = freeze ? 0.0f : u7(weft_p[P_RV_SHIM]) * (0.3f - 0.22f * u7(weft_p[P_RV_SIZE]));   /* less as the tail grows: it must die away */
+    c->rv_pre = (float)weft_p[P_RV_PRE] * (float)(PRE_N - 8u) / 127.0f;
+    c->rv_hp = weft_p[P_RV_LOCUT] ? g_of(20.0f * fm_exp2f(u7(weft_p[P_RV_LOCUT]) * 5.6f)) : 0.0f;   /* 20 Hz .. 1 kHz */
+    c->rv_hp = c->rv_hp / (1.0f + c->rv_hp);
+    /* chorus: two (ensemble: three) swept taps; the flanger short with feedback; vibrato the wet alone */
     depth = 40.0f + 400.0f * u7(weft_p[P_CH_DEPTH]);
     {
-        float m = fm_sinf(6.2831853f * ch_ph), m2 = fm_cosf(6.2831853f * ch_ph + 1.3f);
-        c->ch_d0 = 560.0f + depth * m;
-        c->ch_d1 = 640.0f + depth * m2;
-        ch_ph += (0.05f + 2.5f * u7(weft_p[P_CH_RATE]) * u7(weft_p[P_CH_RATE])) * SUB_DT;
+        float base = 600.0f, fb = 0.0f, rate = 0.05f + 2.5f * u7(weft_p[P_CH_RATE]) * u7(weft_p[P_CH_RATE]);
+        float p = 6.2831853f * ch_ph;
+        switch (c->ch_mode) {
+        case CHM_ENSEMBLE: base = 700.0f; depth *= 0.6f; rate *= 0.7f; break;
+        case CHM_FLANGE: base = 60.0f; depth = 10.0f + 380.0f * u7(weft_p[P_CH_DEPTH]); fb = 0.72f; rate *= 0.4f; break;
+        case CHM_VIBRATO: base = 260.0f; depth *= 0.5f; break;
+        default: break;
+        }
+        c->ch_d0 = base - 40.0f + depth * fm_sinf(p);
+        c->ch_d1 = base + 40.0f + depth * fm_cosf(p + 1.3f);
+        c->ch_d2 = base + depth * fm_sinf(p + 4.2f);
+        if (c->ch_mode == CHM_FLANGE) {
+            c->ch_d0 = base + depth * (0.5f + 0.5f * fm_sinf(p));
+            c->ch_d1 = base + depth * (0.5f + 0.5f * fm_sinf(p + 0.5f));
+        }
+        c->ch_fb = fb;
+        c->ch_dry = c->ch_mode == CHM_VIBRATO ? 1.0f - c->ch_mix : 1.0f - 0.35f * c->ch_mix;
+        ch_ph += rate * SUB_DT;
         if (ch_ph >= 1.0f)
             ch_ph -= 1.0f;
     }
+    /* phaser: six allpasses swept together */
+    c->ph_mix = u7(weft_p[P_PH_MIX]);
+    if (c->ph_mix > 0.0f) {
+        float sw = 0.5f + 0.5f * fm_sinf(6.2831853f * ph_ph), hz, g;
+        hz = 200.0f * fm_exp2f(u7(weft_p[P_PH_DEPTH]) * 4.5f * sw);
+        g = g_of(hz);
+        c->ph_a = (g - 1.0f) / (g + 1.0f);
+        c->ph_fb = u7(weft_p[P_PH_FB]) * 0.85f;
+        ph_ph += (0.03f + 3.0f * u7(weft_p[P_PH_RATE]) * u7(weft_p[P_PH_RATE])) * SUB_DT;
+        if (ph_ph >= 1.0f)
+            ph_ph -= 1.0f;
+    }
+    /* tape: a slow wow and a quick flutter on a short delay, and saturation */
+    c->tape = weft_p[P_TP_WOW] || weft_p[P_TP_FLUT] || weft_p[P_TP_SAT];
+    if (c->tape) {
+        float wow = 160.0f * u7(weft_p[P_TP_WOW]), fl = 10.0f * u7(weft_p[P_TP_FLUT]);
+        tp_ph[0] += 0.55f * SUB_DT;
+        tp_ph[1] += 6.5f * SUB_DT;
+        for (i = 0; i < 2; i++)
+            if (tp_ph[i] >= 1.0f)
+                tp_ph[i] -= 1.0f;
+        c->tp_d[0] = 200.0f + wow * fm_sinf(6.2831853f * tp_ph[0]) + fl * fm_sinf(6.2831853f * tp_ph[1]);
+        c->tp_d[1] = 200.0f + wow * fm_sinf(6.2831853f * tp_ph[0] + 0.4f) + fl * fm_sinf(6.2831853f * tp_ph[1] + 1.1f);
+        c->tp_sat = u7(weft_p[P_TP_SAT]);
+        c->tp_gain = 1.0f + 5.0f * c->tp_sat;
+    }
+    /* lo-fi: bits 16 down to 3, the sample rate down to 1/24 */
+    c->lofi = weft_p[P_LO_BITS] || weft_p[P_LO_RATE];
+    c->lo_q = weft_p[P_LO_BITS] ? fm_exp2f(15.0f - 12.0f * u7(weft_p[P_LO_BITS])) : 0.0f;
+    c->lo_step = 1.0f / (1.0f + 23.0f * u7(weft_p[P_LO_RATE]) * u7(weft_p[P_LO_RATE]));
+    /* EQ: shelves at 250 Hz and 4 kHz, a bell in between */
+    c->eq = weft_p[P_EQ_LOW] || weft_p[P_EQ_MID] || weft_p[P_EQ_HIGH];
+    if (c->eq) {
+        c->eq_gl = db_gain(weft_p[P_EQ_LOW]) - 1.0f;
+        c->eq_gm = db_gain(weft_p[P_EQ_MID]) - 1.0f;
+        c->eq_gh = db_gain(weft_p[P_EQ_HIGH]) - 1.0f;
+        c->eq_f = g_of(150.0f * fm_exp2f(u7(weft_p[P_EQ_FREQ]) * 5.4f));   /* 150 Hz .. 6.3 kHz */
+    }
+    c->width = (float)weft_p[P_WIDTH] * (1.0f / 64.0f);
 }
 
 static void fx_sample(const fxc_t *c, float *l, float *r)
 {
     float x = *l, y = *r, in, wl, wr;
     int i;
+    if (c->lofi) {
+        lo_cnt += c->lo_step;
+        if (lo_cnt >= 1.0f) {
+            lo_cnt -= 1.0f;
+            lo_hold[0] = x;
+            lo_hold[1] = y;
+            if (c->lo_q > 0.0f) {
+                lo_hold[0] = (float)(int32_t)(x * c->lo_q) / c->lo_q;
+                lo_hold[1] = (float)(int32_t)(y * c->lo_q) / c->lo_q;
+            }
+        }
+        x = lo_hold[0];
+        y = lo_hold[1];
+    }
+    if (c->ph_mix > 0.0f) {
+        float s[2] = {x + ph_fbk[0] * c->ph_fb, y + ph_fbk[1] * c->ph_fb};
+        int ch;
+        for (ch = 0; ch < 2; ch++) {
+            float v = s[ch];
+            for (i = 0; i < 6; i++) {    /* first-order allpass: y = a x + z; z = x - a y */
+                float o = c->ph_a * v + ph_z[ch][i];
+                ph_z[ch][i] = v - c->ph_a * o;
+                v = o;
+            }
+            ph_fbk[ch] = fm_fabsf(v) < 1e-6f ? 0.0f : v;
+        }
+        x += ph_fbk[0] * c->ph_mix;
+        y += ph_fbk[1] * c->ph_mix;
+        x *= 1.0f - 0.3f * c->ph_mix;
+        y *= 1.0f - 0.3f * c->ph_mix;
+    }
     if (c->ch_mix > 0.0f) {
-        ch_buf[0][ch_w] = x;
-        ch_buf[1][ch_w] = y;
         wl = frac_read(ch_buf[0], CH_N, ch_w, c->ch_d0);
         wr = frac_read(ch_buf[1], CH_N, ch_w, c->ch_d1);
+        if (c->ch_mode == CHM_ENSEMBLE) {
+            float w3 = frac_read(ch_buf[0], CH_N, ch_w, c->ch_d2);
+            wl = (wl + w3) * 0.6f;
+            wr = (wr + w3) * 0.6f;
+        }
+        ch_buf[0][ch_w] = x + wl * c->ch_fb;
+        ch_buf[1][ch_w] = y + wr * c->ch_fb;
         ch_w = (ch_w + 1u) & (CH_N - 1u);
-        x = x * (1.0f - 0.35f * c->ch_mix) + wr * 0.7f * c->ch_mix;
-        y = y * (1.0f - 0.35f * c->ch_mix) + wl * 0.7f * c->ch_mix;
+        if (c->ch_mode == CHM_FLANGE || c->ch_mode == CHM_VIBRATO) {
+            x = x * c->ch_dry + wl * c->ch_mix;
+            y = y * c->ch_dry + wr * c->ch_mix;
+        } else {
+            x = x * c->ch_dry + wr * 0.7f * c->ch_mix;
+            y = y * c->ch_dry + wl * 0.7f * c->ch_mix;
+        }
+    }
+    if (c->tape) {
+        tp_buf[0][tp_w] = x;
+        tp_buf[1][tp_w] = y;
+        x = frac_read(tp_buf[0], TP_N, tp_w, c->tp_d[0]);
+        y = frac_read(tp_buf[1], TP_N, tp_w, c->tp_d[1]);
+        tp_w = (tp_w + 1u) & (TP_N - 1u);
+        if (c->tp_sat > 0.0f) {          /* soft clip, a little darker the harder it is pushed */
+            x = fm_tanhf(x * c->tp_gain) / (1.0f + c->tp_sat * 1.5f);
+            y = fm_tanhf(y * c->tp_gain) / (1.0f + c->tp_sat * 1.5f);
+            tp_sat_lp[0] += (x - tp_sat_lp[0]) * (1.0f - 0.6f * c->tp_sat);
+            tp_sat_lp[1] += (y - tp_sat_lp[1]) * (1.0f - 0.6f * c->tp_sat);
+            x = tp_sat_lp[0];
+            y = tp_sat_lp[1];
+        }
     }
     wl = wr = 0.0f;
     if (c->dl_mix > 0.0f) {
@@ -745,11 +1063,16 @@ static void fx_sample(const fxc_t *c, float *l, float *r)
         } else {
             uint32_t rd = (dl_w + DL_N - c->dl_len) & (DL_N - 1u);
             float o0 = (float)dl_buf[0][rd] * (1.0f / 16384.0f), o1 = (float)dl_buf[1][rd] * (1.0f / 16384.0f);
-            float f0 = dl_in_acc + o1 * c->dl_fb, f1 = o0;
+            float f0, f1;
+            switch (c->dl_mode) {
+            case DLM_STEREO: f0 = dl_in_acc + o0 * c->dl_fb; f1 = dl_in_acc + o1 * c->dl_fb; break;
+            case DLM_MONO: f0 = f1 = dl_in_acc + (o0 + o1) * 0.5f * c->dl_fb; break;
+            default: f0 = dl_in_acc + o1 * c->dl_fb; f1 = o0; break;
+            }
             dl_lp[0] += (f0 - dl_lp[0]) * c->dl_damp;
             dl_lp[1] += (f1 - dl_lp[1]) * c->dl_damp;
-            dl_buf[0][dl_w] = (int16_t)(fm_clampf(dl_lp[0], -1.99f, 1.99f) * 16384.0f);
-            dl_buf[1][dl_w] = (int16_t)(fm_clampf(dl_lp[1], -1.99f, 1.99f) * 16384.0f);
+            dl_buf[0][dl_w] = to16(dl_lp[0]);
+            dl_buf[1][dl_w] = to16(dl_lp[1]);
             dl_w = (dl_w + 1u) & (DL_N - 1u);
             dl_in_acc = 0.0f;
             dl_out[0] = fm_fabsf(o0) < 1e-5f ? 0.0f : o0;
@@ -763,6 +1086,16 @@ static void fx_sample(const fxc_t *c, float *l, float *r)
     if (c->rv_mix > 0.0f) {
         float d[RV_LINES], sum = 0.0f, mod;
         in = (x + y + wl + wr) * 0.25f * c->rv_in;
+        if (c->rv_pre > 0.0f) {          /* pre-delay */
+            pre_buf[pre_w] = to16(in);
+            in = frac_read16(pre_buf, PRE_N, pre_w, c->rv_pre);
+            pre_w = (pre_w + 1u) & (PRE_N - 1u);
+        }
+        if (c->rv_hp > 0.0f) {           /* low cut: what a one-pole low pass keeps, taken away */
+            rv_hp += (in - rv_hp) * c->rv_hp;
+            in -= rv_hp;
+        }
+        in += sh_out * c->sh_amt;
         for (i = 0; i < 4; i++) {
             float *b = ap_buf[i], v = b[ap_w[i]], u = in + v * 0.62f;
             b[ap_w[i]] = u;
@@ -785,11 +1118,50 @@ static void fx_sample(const fxc_t *c, float *l, float *r)
         for (i = 0; i < RV_LINES; i++)
             rv_buf[i][rv_w] = d[i] - sum + in;
         rv_w = rv_w + 1u >= RV_MAXLEN ? 0u : rv_w + 1u;
+        if (c->sh_amt > 0.0f) {          /* shimmer: the tail read back twice as fast (an octave up), two crossfaded
+                                          * windows, fed into the reverb's input next sample */
+            float ph, a, b, wa;
+            sh_buf[sh_w] = to16((rv_lp[0] + rv_lp[1]) * 0.5f);
+            sh_rd += 1.0f;               /* the read point falls behind by one a sample: double speed */
+            if (sh_rd >= 2048.0f)
+                sh_rd -= 2048.0f;
+            ph = sh_rd * (1.0f / 2048.0f);
+            a = frac_read16(sh_buf, SH_N, sh_w, 2049.0f - sh_rd);
+            b = frac_read16(sh_buf, SH_N, sh_w, 2049.0f - (sh_rd >= 1024.0f ? sh_rd - 1024.0f : sh_rd + 1024.0f));
+            wa = ph < 0.5f ? 2.0f * ph : 2.0f - 2.0f * ph;   /* a's window; b's is the other half */
+            sh_out = a * wa + b * (1.0f - wa);
+            sh_w = (sh_w + 1u) & (SH_N - 1u);
+        } else {
+            sh_out = 0.0f;
+        }
         x += (rv_lp[0] + rv_lp[2] - rv_lp[1] * 0.3f) * c->rv_mix * 0.7f;
         y += (rv_lp[1] + rv_lp[3] - rv_lp[0] * 0.3f) * c->rv_mix * 0.7f;
     }
-    *l = x + wl;
-    *r = y + wr;
+    x += wl;
+    y += wr;
+    if (c->eq) {
+        float s[2] = {x, y};
+        int ch;
+        for (ch = 0; ch < 2; ch++) {
+            float v = s[ch], hp, bp;
+            eq_lo[ch] += (v - eq_lo[ch]) * 0.0356f;         /* ~250 Hz */
+            eq_hi[ch] += (v - eq_hi[ch]) * 0.4365f;         /* ~4 kHz */
+            hp = v - eq_l[ch] - 0.7f * eq_b[ch];            /* the bell: a gentle state-variable band pass */
+            bp = eq_b[ch] + c->eq_f * hp;
+            eq_l[ch] += c->eq_f * bp;
+            eq_b[ch] = bp;
+            s[ch] = v + c->eq_gl * eq_lo[ch] + c->eq_gh * (v - eq_hi[ch]) + c->eq_gm * 0.7f * bp;
+        }
+        x = s[0];
+        y = s[1];
+    }
+    if (c->width != 1.0f) {
+        float m = (x + y) * 0.5f, sd = (x - y) * 0.5f * c->width;
+        x = m + sd;
+        y = m - sd;
+    }
+    *l = x;
+    *r = y;
 }
 
 /* ------------------------------------------------------------- render --- */

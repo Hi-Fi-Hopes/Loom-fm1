@@ -38,6 +38,13 @@ enum {
     P_CH_MIX, P_CH_RATE, P_CH_DEPTH,
     P_DL_MIX, P_DL_TIME, P_DL_FB, P_DL_TONE,
     P_RV_MIX, P_RV_SIZE, P_RV_TONE, P_RV_MOD, P_RV_FREEZE,
+    /* (0.2, added at the end so older saves still load) the arpeggiator's second page */
+    P_A_RATCH, P_A_CHANCE, P_A_LEN, P_A_VEL,
+    /* more effects: chorus mode, phaser, delay mode, tape, shimmer, pre-delay, the reverb's low cut, lo-fi, EQ, width */
+    P_CH_MODE, P_PH_MIX, P_PH_RATE, P_PH_DEPTH, P_PH_FB,
+    P_DL_MODE, P_TP_WOW, P_TP_FLUT, P_TP_SAT,
+    P_RV_SHIM, P_RV_PRE, P_RV_LOCUT,
+    P_LO_BITS, P_LO_RATE, P_EQ_LOW, P_EQ_MID, P_EQ_FREQ, P_EQ_HIGH, P_WIDTH,
     NPARAM
 };
 /* an envelope's and an LFO's own parameters, from its base */
@@ -52,7 +59,12 @@ enum { F2_OFF, F2_LP, F2_BP, F2_HP, NF2 };
 enum { ROUTE_SERIES, ROUTE_PARALLEL, NROUTE };
 enum { LS_SINE, LS_TRI, LS_SAWUP, LS_SAWDN, LS_SQUARE, LS_SH, LS_DRIFT, NLS };
 enum { VM_POLY, VM_MONO, VM_LEGATO, NVM };
-enum { AM_UP, AM_DOWN, AM_UPDOWN, AM_ORDER, AM_RANDOM, AM_CHORD, NAM };
+enum { AM_UP, AM_DOWN, AM_UPDOWN, AM_ORDER, AM_RANDOM, AM_CHORD,      /* 0.1's six, then 0.2's */
+       AM_DOWNUP, AM_UPDOWN2, AM_REVORDER, AM_WALK, AM_SHUFFLE, AM_CONVERGE, AM_DIVERGE, AM_PINKY, AM_THUMB,
+       AM_SKIP, AM_CRAWL, AM_OCTECHO, AM_BASSCHORD, AM_RANDOCT, AM_STRUM, AM_SPIRAL, NAM };
+enum { AV_KEY, AV_FIXED, AV_ACCENT, AV_RISE, AV_RANDOM, NAV };   /* the arp's velocities */
+enum { CHM_CHORUS, CHM_ENSEMBLE, CHM_FLANGE, CHM_VIBRATO, NCHM };
+enum { DLM_PING, DLM_STEREO, DLM_MONO, NDLM };
 #define NARP_DIV 6                       /* 1/4 1/8 1/8T 1/16 1/16T 1/32 */
 #define NDLY_DIV 8                       /* 1/16 1/8T 1/8 1/8D 1/4 1/4T 1/4D 1/2 */
 
