@@ -1,0 +1,85 @@
+# Weft
+
+A module-page synth firmware for the 1st Gen M-VAVE FM-1, built on [fm1-base](https://github.com/charlesvestal/fm1-base)
+with Loom's wavetables, mutators (warps), filter and effects. The sound is laid out as modules. Pick one with a pad on
+a controller (or a button on the FM-1) and its eight values follow on the controller's eight encoders, laid out on the
+screen in the same 2 x 4 grid as the encoders.
+
+**Status: prototype 0.1 (phase 1).** It runs in the host simulator and the browser emulator, and builds for the FM-1. It
+has not run on an FM-1 yet. The mod matrix and the macros come in phase 2: their pads show a placeholder page now.
+
+## Modules (16 pads)
+
+| Pad | Module | Pages | Values |
+| --- | --- | --- | --- |
+| 1 | OSC 1 | 1 | table, position, scan, semi, fine, mutate mode, mutate amount, level |
+| 2 | OSC 2 | 1 | the same for oscillator 2 |
+| 3 | OSC 3 | 1 | wave (sine, tri, saw, square), semi, fine, level, noise, noise colour, ring |
+| 4 | MUTATE | 2 | mode (sync, bend, PWM, mirror, FM, fold, crush), amount, FM source, level, and the oscillator's table, position, scan, fine |
+| 5 | MIXER | 1 | osc 1, osc 2, osc 3, noise, ring, drive, stereo spread, filter route |
+| 6 | FILTER | 2 | filter 1: type (LP12, LP24, BP, HP, notch), cutoff, res, drive, env amount, key track, LFO 1 amount, velocity; filter 2: type (off, LP, BP, HP), cutoff, res, route (series or parallel), env amount, key track |
+| 7 | AMP | 1 | level, velocity, pan, spread, and ENV 1's attack, decay, sustain, release |
+| 8 | ARP | 1 | on, mode (up, down, up-down, order, random, chord), division, octaves, gate, tempo, latch, swing |
+| 9 | ENV | 4 | delay, attack, hold, decay, sustain, release, destination, amount. ENV 1 is the amp's, ENV 2 the filters' |
+| 10 | LFO | 4 | shape (sine, tri, saw up, saw down, square, S+H, drift), rate, delay, fade in, key sync, phase, destination, depth |
+| 11 | MATRIX | 1 | phase 2 |
+| 12 | MACROS | 1 | phase 2 |
+| 13 | FX | 2 | chorus (mix, rate, depth), delay (mix, time, feedback, tone); reverb (mix, size, tone, mod, freeze) |
+| 14 | VOICE | 1 | mode (poly, mono, legato), glide, bend range, drift, voices (1-8), transpose, tune, and the audio load |
+| 15 | PAGE < | | the page before |
+| 16 | PAGE > | | the page after |
+
+Tap a pad to go to its module; tap it again for the module's next page (ENV 1 > 2 > 3 > 4). Until the matrix arrives,
+ENV 1-4 and LFO 1-4 each have one destination and amount of their own (pitch, osc pitch, wavetable position, mutate
+amount, cutoff 1 and 2, res, noise, level, pan). The mod wheel (CC 1) deepens LFO 1.
+
+## The Launchkey (MIDI)
+
+| Channel | What | Job |
+| --- | --- | --- |
+| 15 | notes 36-43 | top row of pads: OSC 1, OSC 2, OSC 3, MUTATE, MIXER, FILTER, AMP, ARP |
+| 15 | notes 44-51 | bottom row: ENV, LFO, MATRIX, MACROS, FX, VOICE, PAGE <, PAGE > |
+| 15 | CC 21-28 | encoders 1-8: the page's eight values. Relative (64 = no change) or absolute (0-127): Weft tells them apart |
+| any other | notes, bend, CC 1, CC 64 | play, pitch bend (VOICE's range), LFO 1 depth, sustain |
+| any | program change | preset 1-32 (16 factory, 16 user) |
+
+Weft sends the pads' colours back on channel 15 (the module shown bright, the others dim, by family), as note-ons on
+the pads' notes. They reach the Launchkey only through a computer or a USB MIDI host box. The custom mode file for
+Novation Components is in `docs/launchkey/`.
+
+## The FM-1's own panel
+
+| Control | Job |
+| --- | --- |
+| HOME | OSC 1 > 2 > 3 |
+| EDIT | MUTATE 1 > 2 |
+| GLO | MIXER |
+| SEL | FILTER 1 > 2 |
+| REC | AMP |
+| ARP | ARP |
+| ENV, LFO | ENV 1-4, LFO 1-4 |
+| FX | FX 1 > 2 |
+| SELECT | every page in turn (MATRIX, MACROS and VOICE too) |
+| SEQ | K1-K4 turn the top row or the bottom row of the grid (the row lit on screen) |
+| K1-K4 | that row's four values |
+| ALGO | filter 1's cutoff, from any page |
+| PRESET | the presets |
+| PLAY | the arpeggiator on and off |
+| SAVE | tap: keep the sound. Hold SAVE and press white key 1-16: store it as USER 1-16 |
+| OCT- / OCT+ | octave |
+
+## Building
+
+From the repository's root:
+
+    python3 fm1-base/tools/build.py weft --host     # the simulator
+    weft/build/host/weft_host weft/tests/basic.txt weft/build/host
+    python3 fm1-base/tools/build.py weft --web      # the browser emulator (needs emcc), with Web MIDI
+    python3 fm1-base/tools/build.py weft            # the FM-1 package: weft/build/weft.fwsc
+
+Weft keeps its settings at 0xC0000-0xC5FFF, apart from Loom's (0xD0000-0xDBFFF), so going between the two keeps both.
+Before flashing anything, back up the whole flash with [M-Flasher](https://github.com/jvitkauskas/m-flasher).
+
+## Licence
+
+MPL-2.0, as Loom, fm1-base and felucca-bsp.
