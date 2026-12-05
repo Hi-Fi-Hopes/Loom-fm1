@@ -254,3 +254,16 @@ wait 20
 wait 50
 expect p189 10
 shot macros.png
+# VISUALS: VOICE twice
+midi 9E 31 7F
+midi 8E 31 00
+wait 30
+midi 9E 31 7F
+midi 8E 31 00
+wait 30
+expect page 29
+midi BE 15 41
+midi BE 15 41
+wait 100
+expect p197 2
+shot visuals.png

@@ -49,7 +49,9 @@ enum {
     P_MT, P_MT_END = P_MT + 4 * 8,
     /* (0.5) the 8 macros: sources for the matrix */
     P_MAC = P_MT_END, P_MAC_END = P_MAC + 8,
-    NPARAM = P_MAC_END
+    /* (0.6) the VISUALS page: not the sound's (a preset leaves them as they are) */
+    P_VIS_MODE = P_MAC_END, P_VIS_HUE, P_VIS_GAIN, P_VIS_SPEED,
+    NPARAM
 };
 /* an envelope's and an LFO's own parameters, from its base */
 enum { E_DLY, E_ATK, E_HOLD, E_DEC, E_SUS, E_REL, E_DEST, E_AMT };
@@ -58,6 +60,7 @@ enum { L_SHAPE, L_RATE, L_DLY, L_FADE, L_KEY, L_PHASE, L_DEST, L_DEPTH };
 #define NMT 8
 #define NMAC 8
 enum { MT_SRC, MT_DST, MT_AMT, MT_VIA };
+enum { VIS_SCOPE, VIS_ORBIT, VIS_SPECTRUM, VIS_RINGS, VIS_WEAVE, VIS_STARS, NVIS };
 enum { MS_NONE, MS_LFO1, MS_LFO2, MS_LFO3, MS_LFO4, MS_ENV1, MS_ENV2, MS_ENV3, MS_ENV4, MS_VEL, MS_KEY, MS_WHEEL,
        MS_PRESS, MS_BEND, MS_RAND, MS_MAC1, NMS = MS_MAC1 + NMAC };
 

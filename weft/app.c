@@ -28,12 +28,12 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.5.1"
+#define WEFT_VERSION "0.6"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
        K_AMODE, K_ADIV, K_DTIME, K_TEMPO, K_OCT, K_SEMI, K_CENT, K_PCT, K_PHASE, K_VOICES,
-       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS, K_MTSRC };
+       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS, K_MTSRC, K_VIS, K_HUE };
 typedef struct {
     const char *name;
     int8_t lo, hi, def;
@@ -95,6 +95,8 @@ static const pinfo_t PI[NPARAM] = {
     {"MACRO 1", 0, 127, 0, K_NUM}, {"MACRO 2", 0, 127, 0, K_NUM}, {"MACRO 3", 0, 127, 0, K_NUM},
     {"MACRO 4", 0, 127, 0, K_NUM}, {"MACRO 5", 0, 127, 0, K_NUM}, {"MACRO 6", 0, 127, 0, K_NUM},
     {"MACRO 7", 0, 127, 0, K_NUM}, {"MACRO 8", 0, 127, 0, K_NUM},
+    {"VISUAL", 0, NVIS - 1, VIS_ORBIT, K_VIS}, {"COLOUR", 0, 127, 0, K_HUE}, {"GAIN", 0, 127, 64, K_NUM},
+    {"SPEED", 0, 127, 50, K_NUM},
 };
 _Static_assert(sizeof PI / sizeof PI[0] == NPARAM, "a PI entry for every parameter");
 
@@ -123,6 +125,7 @@ static const char *const AM_NAME[NAM] = {"UP", "DOWN", "UP DOWN", "ORDER", "RAND
                                         "UP DOWN+", "REV ORDER", "WALK", "SHUFFLE", "CONVERGE", "DIVERGE", "PINKY",
                                         "THUMB", "SKIP", "CRAWL", "OCT ECHO", "BASS CHORD", "RAND OCT", "STRUM",
                                         "SPIRAL"};
+static const char *const VIS_NAME[NVIS] = {"SCOPE", "ORBIT", "SPECTRUM", "RINGS", "WEAVE", "STARS"};
 static const char *const AV_NAME[NAV] = {"PLAYED", "FIXED", "ACCENT", "RISE", "RANDOM"};
 static const char *const CHM_NAME[NCHM] = {"CHORUS", "ENSEMBLE", "FLANGER", "VIBRATO"};
 static const char *const DLM_NAME[NDLM] = {"PING", "STEREO", "MONO"};
@@ -143,7 +146,8 @@ static const uint8_t FAM_PAD[NFAM][2] = {{45, 47}, {49, 51}, {9, 11}, {21, 23}, 
 #define PX_NONE (-1)
 #define PX_CPU (-2)                      /* VOICE: the audio's load, shown, not set */
 #define PX_SOUNDING (-3)                 /* VOICE: the voices sounding */
-enum { PIC_OSC, PIC_OSC3, PIC_MUT, PIC_MIX, PIC_FILT, PIC_ENV, PIC_LFO, PIC_ARP, PIC_FX, PIC_VOICE, PIC_MTX, PIC_MAC };
+enum { PIC_OSC, PIC_OSC3, PIC_MUT, PIC_MIX, PIC_FILT, PIC_ENV, PIC_LFO, PIC_ARP, PIC_FX, PIC_VOICE, PIC_MTX, PIC_MAC,
+       PIC_VIS };
 typedef struct {
     const char *title;
     uint8_t pad, fam, pic, inst;
@@ -187,6 +191,8 @@ static const page_t PAGES[] = {
                                      P_RV_LOCUT}},
     {"FX 4", 12, FAM_FX, PIC_FX, 3, {P_LO_BITS, P_LO_RATE, P_WIDTH, PX_NONE, P_EQ_LOW, P_EQ_MID, P_EQ_FREQ, P_EQ_HIGH}},
     {"VOICE", 13, FAM_SHAPE, PIC_VOICE, 0, {P_V_MODE, P_V_GLIDE, P_V_BEND, P_V_DRIFT, P_V_VOICES, P_V_TRANS, P_V_TUNE, PX_CPU}},
+    {"VISUALS", 13, FAM_SHAPE, PIC_VIS, 1, {P_VIS_MODE, P_VIS_HUE, P_VIS_GAIN, P_VIS_SPEED, PX_NONE, PX_NONE, PX_NONE,
+                                            PX_NONE}},
 };
 #define NPAGE ((int)(sizeof PAGES / sizeof PAGES[0]))
 #define NPAD 16
@@ -201,7 +207,7 @@ static const char *const SUB_TITLE[] = {"OSCILLATOR 1", "OSCILLATOR 2", "OSCILLA
                                         "MATRIX SLOTS 3 AND 4", "MATRIX SLOTS 5 AND 6", "MATRIX SLOTS 7 AND 8",
                                         "MACROS: MATRIX SOURCES", "CHORUS / PHASER",
                                         "DELAY / TAPE", "REVERB / SHIMMER", "LO-FI / EQ / WIDTH",
-                                        "VOICE"};
+                                        "VOICE", "VISUALS"};
 _Static_assert(sizeof SUB_TITLE / sizeof SUB_TITLE[0] == sizeof PAGES / sizeof PAGES[0], "a subtitle a page");
 
 /* ------------------------------------------------------------ text helpers --- */
@@ -281,6 +287,13 @@ static void param_text(int p, int v, char *b, int short_dest)
         break;
     case K_AVEL: text_cat(b, AV_NAME[(uint32_t)v % NAV]); break;
     case K_MTSRC: text_cat(b, MS_NAME[(uint32_t)v % NMS]); break;
+    case K_VIS: text_cat(b, VIS_NAME[(uint32_t)v % NVIS]); break;
+    case K_HUE:
+        if (v)
+            int_text(v, b);
+        else
+            text_cat(b, "MODULES");
+        break;
     case K_CHMODE: text_cat(b, CHM_NAME[(uint32_t)v % NCHM]); break;
     case K_DLMODE: text_cat(b, DLM_NAME[(uint32_t)v % NDLM]); break;
     case K_WIDTH: int_text((v * 100 + 32) / 64, b); text_cat(b, "%"); break;
@@ -500,6 +513,9 @@ static void preset_recall(int i)
 {
     int k;
     char t[20], b[20];
+    int8_t vis[4];
+    for (k = 0; k < 4; k++)              /* (the visuals stay as they are) */
+        vis[k] = weft_p[P_VIS_MODE + k];
     ui.preset = (i % NPRESET + NPRESET) % NPRESET;
     if (ui.preset < WEFT_BASE) {         /* Loom's: INIT with the values it names */
         const loom_preset_t *lp = &LOOM[ui.preset];
@@ -517,6 +533,8 @@ static void preset_recall(int i)
         for (k = 0; k < NPARAM; k++)
             weft_p[k] = (int8_t)clamp(user.p[ui.preset - USER_BASE][k], PI[k].lo, PI[k].hi);
     }
+    for (k = 0; k < 4; k++)
+        weft_p[P_VIS_MODE + k] = vis[k];
     ui.edited = 0;
     ui.dirty = 1;
     preset_name(ui.preset, t);
@@ -739,7 +757,8 @@ static void cell_turn(int k, int e, int from_midi)
     if (v == weft_p[p])
         return;
     weft_p[p] = (int8_t)v;
-    ui.edited = 1;
+    if (p < P_VIS_MODE)                  /* (the visuals are not the sound: no star by its name) */
+        ui.edited = 1;
     ui.dirty = 1;
     ui.pop_p = p;
     ui.pop_at = plat_ms();
@@ -1452,6 +1471,309 @@ static void draw_popup(uint16_t c)       /* the value being turned, big */
     cv_text(x + 12, 32, &FONT_L, t, C_WHITE);
 }
 
+/* ------------------------------------------------------------ the visuals --- */
+/* The VISUALS page: the whole screen under the header, 30 frames a second, from the output (weft_scope), the
+ * envelopes, the LFOs and the arpeggiator's steps. COLOUR 0 = the modules' colours; 1..127 a hue. GAIN: how far the
+ * sound moves them; SPEED: how fast they go. */
+#define VIS_Y HEAD_H
+#define VIS_H (240 - HEAD_H)
+#define VIS_BAND 105
+static inline float u7(int v) { return (float)v * (1.0f / 127.0f); }
+static float vis_t, vis_level, vis_peak[48], vis_hold[48];
+static int16_t vis_ghost[3][120];        /* SCOPE's last three traces, fading */
+static uint8_t vis_ghost_n;
+static uint32_t vis_trig;                /* SCOPE: where this frame's trace starts (samples back) */
+typedef struct { float x, y, vx, vy; uint8_t c; } star_t;
+static star_t vis_star[64];
+static float vis_ring[8];                /* RINGS: each ring's radius (0: none) */
+static uint8_t vis_ring_c[8], vis_step_seen;
+
+static uint16_t hue_rgb(float h, float v)   /* h 0..1 around the wheel, v 0..1 */
+{
+    float r, g, b, f, q, t;
+    int i;
+    h -= fm_floorf(h);
+    i = (int)(h * 6.0f);
+    f = h * 6.0f - (float)i;
+    q = 1.0f - f;
+    t = f;
+    switch (i % 6) {
+    case 0: r = 1; g = t; b = 0; break;
+    case 1: r = q; g = 1; b = 0; break;
+    case 2: r = 0; g = 1; b = t; break;
+    case 3: r = 0; g = q; b = 1; break;
+    case 4: r = t; g = 0; b = 1; break;
+    default: r = 1; g = 0; b = q; break;
+    }
+    v = fm_clampf(v, 0.0f, 1.0f);
+    return RGB((int)(r * v * 255.0f), (int)(g * v * 255.0f), (int)(b * v * 255.0f));
+}
+static uint16_t vis_col(int k, float v)  /* the k-th colour of the set, at brightness v */
+{
+    int hue = weft_p[P_VIS_HUE];
+    if (!hue) {                          /* the modules' colours, dimmed toward their dim shade */
+        int f = k % (NFAM - 1);
+        return v > 0.55f ? FAM_COL[f] : v > 0.2f ? FAM_DIM[f] : RGB(16, 16, 20);
+    }
+    return hue_rgb((float)hue / 128.0f + (float)k * 0.07f, 0.25f + 0.75f * v);
+}
+static float vis_s(uint32_t back)        /* the output, back samples ago, -1..1 */
+{
+    return (float)weft_scope[(weft_scope_w - 1u - back) & (SCOPE_N - 1u)] * (1.0f / 32768.0f);   /* (l + r) / 2 */
+}
+
+/* a 512-point FFT of the output, for SPECTRUM (radix 2, in place) */
+#define VFFT 512
+static float vf_re[VFFT], vf_im[VFFT];
+static void vis_fft(void)
+{
+    uint32_t i, j = 0, len, k;
+    for (i = 0; i < VFFT; i++) {         /* a Hann window over the latest samples */
+        float w = 0.5f - 0.5f * fm_cosf(6.2831853f * (float)i / (float)VFFT);
+        vf_re[i] = vis_s(VFFT - 1u - i) * w;
+        vf_im[i] = 0.0f;
+    }
+    for (i = 1; i < VFFT; i++) {         /* bit reversal */
+        uint32_t bit = VFFT >> 1;
+        for (; j & bit; bit >>= 1)
+            j ^= bit;
+        j ^= bit;
+        if (i < j) {
+            float t = vf_re[i];
+            vf_re[i] = vf_re[j];
+            vf_re[j] = t;
+        }
+    }
+    for (len = 2; len <= VFFT; len <<= 1) {
+        float a = -6.2831853f / (float)len, wr = fm_cosf(a), wi = fm_sinf(a);
+        for (i = 0; i < VFFT; i += len) {
+            float cr = 1.0f, ci = 0.0f;
+            for (k = 0; k < len / 2; k++) {
+                uint32_t p = i + k, q = p + len / 2;
+                float tr = vf_re[q] * cr - vf_im[q] * ci, ti = vf_re[q] * ci + vf_im[q] * cr, nr;
+                vf_re[q] = vf_re[p] - tr;
+                vf_im[q] = vf_im[p] - ti;
+                vf_re[p] += tr;
+                vf_im[p] += ti;
+                nr = cr * wr - ci * wi;
+                ci = cr * wi + ci * wr;
+                cr = nr;
+            }
+        }
+    }
+}
+
+static void vis_circle(int32_t cx, int32_t cy, float r, uint16_t c, int y0)
+{
+    int i, n = r < 20.0f ? 16 : r < 60.0f ? 32 : 48;
+    int32_t px = 0, py = 0;
+    for (i = 0; i <= n; i++) {
+        float a = 6.2831853f * (float)i / (float)n;
+        int32_t x = cx + (int32_t)(r * fm_cosf(a)), y = cy + (int32_t)(r * fm_sinf(a)) - y0;
+        if (i)
+            cv_line(px, py, x, y, c);
+        px = x;
+        py = y;
+    }
+}
+
+/* a frame's state, once before the bands are drawn */
+static void vis_step(float dt)
+{
+    float g = 0.3f + 3.0f * u7(weft_p[P_VIS_GAIN]), sp = 0.2f + 2.0f * u7(weft_p[P_VIS_SPEED]), sum = 0.0f;
+    int i;
+    for (i = 0; i < 256; i++) {
+        float x = vis_s((uint32_t)i);
+        sum += x * x;
+    }
+    vis_level += (fm_minf(1.0f, fm_sqrtf(sum / 256.0f) * g * 3.0f) - vis_level) * 0.35f;
+    vis_t += dt * sp;
+    switch (weft_p[P_VIS_MODE]) {
+    case VIS_SCOPE: {
+        uint32_t k;
+        vis_trig = 0;
+        for (k = 240; k < 900; k++)
+            if (vis_s(k) <= 0.0f && vis_s(k - 1) > 0.0f) {
+                vis_trig = k;
+                break;
+            }
+        break;
+    }
+    case VIS_SPECTRUM:
+        vis_fft();
+        for (i = 0; i < 48; i++) {       /* 48 bands, log-spaced from bin 1 to 200 (~86 Hz .. 17 kHz) */
+            uint32_t b0 = (uint32_t)(1.0f * fm_exp2f((float)i * 7.64f / 48.0f)), b1 = (uint32_t)(1.0f * fm_exp2f((float)(i + 1) * 7.64f / 48.0f)), b;
+            float m = 0.0f, v;
+            if (b1 <= b0)
+                b1 = b0 + 1u;
+            for (b = b0; b < b1 && b < VFFT / 2; b++)
+                m = fm_maxf(m, vf_re[b] * vf_re[b] + vf_im[b] * vf_im[b]);
+            v = fm_clampf((10.0f * fm_log2f(m + 1e-9f) * 0.30103f - 10.0f) / 50.0f * g * 0.8f, 0.0f, 1.0f);
+            vis_peak[i] = v > vis_peak[i] ? v : vis_peak[i] - dt * 1.5f * sp;
+            if (vis_peak[i] < 0.0f)
+                vis_peak[i] = 0.0f;
+            vis_hold[i] = v > vis_hold[i] ? v : vis_hold[i] - dt * 0.35f;
+        }
+        break;
+    case VIS_RINGS:
+        if ((uint8_t)weft_view.arp_step != vis_step_seen || (vis_level > 0.25f && vis_ring[0] > 30.0f) || !vis_ring[0]) {
+            vis_step_seen = (uint8_t)weft_view.arp_step;
+            if (vis_level > 0.02f) {
+                for (i = 7; i > 0; i--) {
+                    vis_ring[i] = vis_ring[i - 1];
+                    vis_ring_c[i] = vis_ring_c[i - 1];
+                }
+                vis_ring[0] = 2.0f;
+                vis_ring_c[0] = (uint8_t)(vis_ring_c[1] + 1u);
+            }
+        }
+        for (i = 0; i < 8; i++)
+            if (vis_ring[i] > 0.0f) {
+                vis_ring[i] += dt * sp * (40.0f + 120.0f * vis_level);
+                if (vis_ring[i] > 170.0f)
+                    vis_ring[i] = 0.0f;
+            }
+        break;
+    case VIS_STARS:
+        for (i = 0; i < 64; i++) {
+            star_t *s = &vis_star[i];
+            float k = 1.0f + dt * sp * (1.5f + 6.0f * vis_level);
+            if (s->vx == 0.0f && s->vy == 0.0f) {
+                float a = 6.2831853f * (float)((i * 37 + (int)(vis_t * 50.0f)) % 64) / 64.0f;
+                float d0 = (float)((i * 53 + (int)(vis_t * 17.0f)) % 90);   /* (spread out: not all from the middle at once) */
+                s->x = fm_cosf(a) * d0 * 0.3f;
+                s->y = fm_sinf(a) * d0 * 0.3f;
+                s->vx = fm_cosf(a) * (0.5f + 0.02f * (float)(i % 13));
+                s->vy = fm_sinf(a) * (0.5f + 0.02f * (float)(i % 11));
+                s->c = (uint8_t)(i % 7);
+            }
+            s->x = s->x * k + s->vx * dt * 60.0f * sp;
+            s->y = s->y * k + s->vy * dt * 60.0f * sp;
+            if (s->x < -125.0f || s->x > 125.0f || s->y < -110.0f || s->y > 110.0f)
+                s->vx = s->vy = 0.0f;
+        }
+        break;
+    default: break;
+    }
+}
+
+static void vis_band(int32_t y0)         /* rows y0 .. y0+VIS_BAND-1 of the visual area */
+{
+    float g = 0.3f + 3.0f * u7(weft_p[P_VIS_GAIN]);
+    int32_t cy = VIS_H / 2, i;
+    cv_begin(240, VIS_BAND, C_BLACK);
+    switch (weft_p[P_VIS_MODE]) {
+    case VIS_SCOPE: {                    /* the wave, steadied on a rising zero, and its last three traces fading */
+        uint32_t trig = vis_trig, k;
+        int32_t px = 0, py = 0;
+        for (k = 0; k < 3; k++) {
+            int32_t gx, gpx = 0, gpy = 0;
+            if (k >= vis_ghost_n)
+                break;
+            for (gx = 0; gx < 120; gx++) {
+                int32_t y = cy + vis_ghost[k][gx] - y0;
+                if (gx)
+                    cv_line(gpx, gpy, gx * 2, y, vis_col(1 + (int)k, 0.45f - 0.12f * (float)k));
+                gpx = gx * 2;
+                gpy = y;
+            }
+        }
+        for (i = 0; i < 240; i++) {
+            int32_t y = cy - (int32_t)(fm_clampf(vis_s(trig - (uint32_t)i) * g, -1.0f, 1.0f) * 95.0f) - y0;
+            if (i)
+                cv_line(px, py, i, y, vis_col(0, 1.0f));
+            px = i;
+            py = y;
+        }
+        break;
+    }
+    case VIS_ORBIT: {                    /* the output against itself a little later: loops, knots and blooms */
+        uint32_t d = 12u + (uint32_t)(u7(weft_p[P_VIS_SPEED]) * 40.0f), k;
+        float ca = fm_cosf(vis_t * 0.4f), sa = fm_sinf(vis_t * 0.4f);
+        int32_t px = 0, py = 0;
+        for (k = 0; k < 600; k++) {
+            float a = vis_s(k) * g, b = vis_s(k + d) * g;
+            float x = (a * ca - b * sa) * 100.0f, y = (a * sa + b * ca) * 100.0f;
+            int32_t X = 120 + (int32_t)fm_clampf(x, -118.0f, 118.0f), Y = cy + (int32_t)fm_clampf(y, -104.0f, 104.0f) - y0;
+            if (k)
+                cv_line(px, py, X, Y, vis_col((int)(k / 100u), 1.0f - (float)k / 700.0f));
+            px = X;
+            py = Y;
+        }
+        break;
+    }
+    case VIS_SPECTRUM:                   /* bars from the middle out, mirrored, with falling peaks */
+        for (i = 0; i < 48; i++) {
+            int32_t h = (int32_t)(vis_peak[i] * 100.0f), x = 1 + i * 5, hy = (int32_t)(vis_hold[i] * 100.0f);
+            cv_rect(x, cy - h - y0, 4, 2 * h, vis_col(i / 7, 0.4f + 0.6f * vis_peak[i]));
+            if (hy > 1) {
+                cv_rect(x, cy - hy - 2 - y0, 4, 2, C_WHITE);
+                cv_rect(x, cy + hy - y0, 4, 2, C_WHITE);
+            }
+        }
+        break;
+    case VIS_RINGS:
+        for (i = 7; i >= 0; i--)
+            if (vis_ring[i] > 0.0f)
+                vis_circle(120, cy, vis_ring[i], vis_col(vis_ring_c[i], 1.0f - vis_ring[i] / 180.0f), y0);
+        vis_circle(120, cy, 6.0f + 30.0f * vis_level, vis_col(0, 1.0f), y0);
+        break;
+    case VIS_WEAVE: {                    /* eight threads: the LFOs and the envelopes swing them, the sound thickens them */
+        int th;
+        for (th = 0; th < 8; th++) {
+            float m = th < 4 ? weft_view.lfo[th] : weft_view.env[th - 4];
+            float amp = 12.0f + 70.0f * vis_level + 30.0f * m, yc = (float)cy + ((float)th - 3.5f) * (10.0f - 8.0f * vis_level);
+            int32_t x, px = 0, py = 0;
+            for (x = 0; x <= 240; x += 4) {
+                int32_t y = (int32_t)(yc + amp * fm_sinf((float)x * 0.026f * (1.0f + 0.12f * (float)th) + vis_t * (1.0f + 0.2f * (float)th)))
+                            - y0;
+                if (x)
+                    cv_line(px, py, x, y, vis_col(th, 0.6f + 0.4f * fm_fabsf(m)));
+                px = x;
+                py = y;
+            }
+        }
+        break;
+    }
+    case VIS_STARS:
+        for (i = 0; i < 64; i++) {
+            const star_t *s = &vis_star[i];
+            float r = fm_sqrtf(s->x * s->x + s->y * s->y);
+            int32_t x = 120 + (int32_t)s->x, y = cy + (int32_t)s->y - y0, z = r > 70.0f ? 3 : r > 30.0f ? 2 : 1;
+            cv_rect(x, y, z, z, vis_col(s->c, 0.3f + r / 120.0f));
+        }
+        break;
+    default: break;
+    }
+    if (pop_on() && y0 == 0) {           /* the value being turned, small, top left */
+        char t[24];
+        int32_t x;
+        param_text(ui.pop_p, weft_p[ui.pop_p], t, 0);
+        x = cv_text(6, 4, &FONT_XS, PI[ui.pop_p].name, C_GRAY);
+        cv_text(x + 6, 4, &FONT_XS, t, C_WHITE);
+    }
+}
+
+static void draw_visual(float dt)
+{
+    vis_step(dt);
+    vis_band(0);
+    cv_blit(0, VIS_Y);
+    vis_band(VIS_BAND);
+    cv_blit(0, VIS_Y + VIS_BAND);
+    if (weft_p[P_VIS_MODE] == VIS_SCOPE) {   /* this frame's trace becomes the newest ghost */
+        float g = 0.3f + 3.0f * u7(weft_p[P_VIS_GAIN]);
+        int k;
+        for (k = 2; k > 0; k--)
+            for (int x = 0; x < 120; x++)
+                vis_ghost[k][x] = vis_ghost[k - 1][x];
+        for (int x = 0; x < 120; x++)
+            vis_ghost[0][x] = (int16_t)(-fm_clampf(vis_s(vis_trig - (uint32_t)(x * 2)) * g, -1.0f, 1.0f) * 95.0f);
+        if (vis_ghost_n < 3)
+            vis_ghost_n++;
+    }
+}
+
 static void draw_picture(void)
 {
     const page_t *pg = &PAGES[ui.page];
@@ -1528,45 +1850,71 @@ void app_ui_init(void)
     ui.redraw = 7;
 }
 
-/* the start: the sixteen module pads light up across the screen in their families' colours, a wave runs under
- * them, and the name comes up (about two and a half seconds; a key, button or pad skips it) */
-#define INTRO_MS 2600u
+/* the start, about seven seconds (a key, button or pad skips it):
+ *   0.0  eight threads in the modules' colours weave in from the left and draw together
+ *   1.6  the sixteen module pads light up, two rows of eight, as on the controller
+ *   3.0  the name comes up a letter at a time, each in its module's colour, then white
+ *   4.6  what it is and its version; the pads chase, the threads pulse
+ *   6.2  everything fades to black */
+#define INTRO_MS 7000u
 static uint32_t intro_at;
 static uint8_t intro_done;
+static uint16_t intro_fade(uint16_t c, float f)   /* c toward black by f (1: as it is) */
+{
+    int r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+    f = fm_clampf(f, 0.0f, 1.0f);
+    return (uint16_t)(((int)((float)r * f) << 11) | ((int)((float)g * f) << 5) | (int)((float)b * f));
+}
 static void intro_band(int32_t y0, uint32_t ms)
 {
-    float t = (float)ms * 0.001f;
-    int k;
+    float t = (float)ms * 0.001f, fade = t > 6.2f ? 1.0f - (t - 6.2f) / 0.8f : 1.0f;
+    float gather = fm_clampf((t - 0.5f) / 1.4f, 0.0f, 1.0f), pulse = t > 4.6f ? 0.5f + 0.5f * fm_sinf(t * 7.0f) : 0.0f;
+    int k, th;
     cv_begin(240, 120, C_BLACK);
-    for (k = 0; k < NPAD; k++) {         /* two rows of eight, lit left to right, top row then bottom */
-        int col = k % 8, row = k / 8;
-        float on = t - 0.08f * (float)(col + row * 2);
-        int32_t x = 17 + col * 26, y = 44 + row * 28 - y0;
-        int f = PAD_FAM[k];
-        if (on <= 0.0f)
-            cv_rect(x, y, 24, 24, RGB(24, 24, 28));
-        else
-            cv_rect(x, y, 24, 24, on < 0.12f || (t > 1.9f && k != (int)(t * 12.0f) % NPAD) ? FAM_DIM[f] : FAM_COL[f]);
-    }
-    if (t > 0.6f) {                      /* the wave under the pads, drawn in from the left */
-        int32_t x, px = 0, py = 0, reach = (int32_t)(fm_clampf((t - 0.6f) / 0.6f, 0.0f, 1.0f) * 240.0f);
-        for (x = 0; x <= reach; x += 3) {
-            float u = (float)x / 240.0f;
-            int32_t y = (int32_t)(112.0f + 9.0f * fm_sinf(u * 18.0f + t * 6.0f) * fm_sinf(u * 3.14159f)) - y0;
+    for (th = 0; th < 8; th++) {         /* the threads: wide and apart, then together into one braid under the pads */
+        float amp = 60.0f * (1.0f - gather) + 7.0f + 5.0f * pulse, ph = t * (1.4f + 0.19f * (float)th) + (float)th * 0.8f;
+        float yc = 150.0f + ((float)th - 3.5f) * 22.0f * (1.0f - gather);
+        int32_t x, px = 0, py = 0, reach = (int32_t)(fm_clampf(t / 0.8f, 0.0f, 1.0f) * 240.0f);
+        for (x = 0; x <= reach; x += 4) {
+            int32_t y = (int32_t)(yc + amp * fm_sinf((float)x * 0.026f * (1.0f + 0.1f * (float)th) + ph)) - y0;
             if (x)
-                cv_line(px, py, x, y, FAM_COL[(x / 30) % (NFAM - 1)]);
+                cv_line(px, py, x, y, intro_fade(FAM_COL[th % (NFAM - 1)], fade));
             px = x;
             py = y;
         }
     }
-    if (t > 1.1f && y0 == 120) {         /* the name, then what it is */
-        int32_t w = text_w(&FONT_L, APP_NAME);
-        cv_text(120 - w / 2, 140 - y0, &FONT_L, APP_NAME, t > 1.4f ? C_WHITE : C_GRAY);
-        if (t > 1.5f)
-            cv_text(120 - text_w(&FONT_XS, APP_TAGLINE) / 2, 182 - y0, &FONT_XS, APP_TAGLINE, C_GRAY);
-        if (t > 1.7f)
-            cv_text(120 - text_w(&FONT_XS, WEFT_VERSION) / 2, 202 - y0, &FONT_XS, WEFT_VERSION, C_DIM);
+    for (k = 0; k < NPAD; k++) {         /* the pads: in, left to right; later a light runs round them */
+        int col = k % 8, row = k / 8, f = PAD_FAM[k];
+        float on = t - 1.6f - 0.07f * (float)(col + row * 8);
+        int32_t x = 17 + col * 26, y = 26 + row * 28 - y0;
+        int lit = t > 4.6f && (int)((t - 4.6f) * 14.0f) % NPAD == (row ? 15 - col : col);
+        if (on <= 0.0f)
+            continue;
+        cv_rect(x, y, 24, 24, intro_fade(lit ? C_WHITE : on < 0.15f ? FAM_DIM[f] : FAM_COL[f], fade));
     }
+    if (t > 3.0f && y0 == 120) {         /* the name, a letter at a time */
+        static const char NAME[] = APP_NAME;
+        char pre[16];
+        int n = (int)((t - 3.0f) / 0.14f) + 1, i;
+        int32_t w = text_w(&FONT_L, NAME), x0 = 120 - w / 2;
+        if (n > (int)sizeof NAME - 1)
+            n = (int)sizeof NAME - 1;
+        for (i = 0; i < n; i++) {
+            char ch[2] = {NAME[i], 0};
+            int32_t xi;
+            int j;
+            for (j = 0; j < i && j < 15; j++)
+                pre[j] = NAME[j];
+            pre[j] = 0;
+            xi = x0 + text_w(&FONT_L, pre);
+            cv_text(xi, 196 - y0, &FONT_L, ch,
+                    intro_fade(t - 3.0f - 0.14f * (float)i > 0.5f + 0.06f * (float)i ? C_WHITE : FAM_COL[i % (NFAM - 1)], fade));
+        }
+        if (t > 4.6f)
+            cv_text(120 - text_w(&FONT_XS, APP_TAGLINE) / 2, 228 - y0, &FONT_XS, APP_TAGLINE, intro_fade(C_GRAY, fade));
+    }
+    if (t > 5.0f && y0 == 0)             /* the version, top right */
+        cv_text(232 - text_w(&FONT_XS, WEFT_VERSION), 6, &FONT_XS, WEFT_VERSION, intro_fade(C_DIM, fade));
 }
 static int intro_frame(uint32_t now)     /* 1 while the intro has the screen */
 {
@@ -1614,6 +1962,17 @@ void app_frame(void)
     if (pop_on() != was_pop) {
         was_pop = (uint8_t)pop_on();
         ui.redraw |= 2;
+    }
+    if (PAGES[ui.page].pic == PIC_VIS) { /* the visuals: the whole screen under the header, 30 times a second */
+        static uint32_t vis_at;
+        if (ui.redraw & 1)
+            draw_header();
+        if (now - vis_at >= 33u) {
+            draw_visual(vis_at ? (float)(now - vis_at) * 0.001f : 0.033f);
+            vis_at = now;
+        }
+        ui.redraw = 0;
+        return;
     }
     {                                    /* the moving pictures: 20 times a second while something sounds */
         uint8_t pic = PAGES[ui.page].pic;

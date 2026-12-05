@@ -112,8 +112,8 @@ the same numbers as in Loom. The Loom sounds are converted by `weft/tools/loom_p
 
 ## Startup and battery
 
-At power-on the sixteen module pads light up in their colours, a wave runs under them and the name comes up (about
-2.5 s; any key, button or pad skips it). The battery shows top right: three bars, orange at one, red when empty, blue
+At power-on (about 7 s; any key, button or pad skips it) eight threads weave in and braid together, the sixteen module
+pads light up as on the controller, the name comes up a letter at a time, then the pads chase and it all fades. The battery shows top right: three bars, orange at one, red when empty, blue
 and full on USB power.
 
 ## Mod matrix and macros
@@ -128,3 +128,11 @@ delay's mix (these two follow the LFOs, the wheel, pressure, bend and the macros
 
 MACROS: eight knobs, 0-127, that do nothing until a matrix slot uses them as its source; a macro can drive several
 slots at once.
+
+## Visuals
+
+Tap VOICE twice for VISUALS: the whole screen under the header shows the sound, 30 frames a second. Encoder 1 picks
+the visual: SCOPE (the wave, steadied, with fading traces), ORBIT (the wave against itself a moment later: loops and
+knots that turn), SPECTRUM (48 bands, mirrored, with falling peaks), RINGS (a ring for each note or arp step,
+spreading out), WEAVE (eight threads swung by the LFOs and envelopes), STARS (a starfield the sound speeds up).
+Encoder 2 COLOUR (0: the modules' colours, else a hue), 3 GAIN, 4 SPEED. Changing preset leaves them as they are.
