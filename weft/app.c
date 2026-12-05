@@ -19,7 +19,7 @@
  *   OCT- OCT+     the octave
  *
  * MIDI (docs: weft/README.md; the Launchkey custom mode in docs/launchkey):
- *   channel 15    the controller: pads = notes 36..51 (held while held), encoders 1..8 = CC 21..28, relative (64 none,
+ *   channel 15    the controller: pads = notes (or CCs) 36..51 (held while held), encoders 1..8 = CC 21..28, relative (64 none,
  *                 65.. up, ..63 down) or absolute (0..127: the change counts). Weft sends the pads' colours back on it
  *   other channels  the keyboard: notes, pitch bend (the VOICE page's BEND range), CC 1 deepens LFO 1, CC 64 sustain
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
@@ -499,9 +499,10 @@ static int32_t mi_pc_seen;
 static void midi_ctl(uint32_t st, uint32_t d1, uint32_t d2)
 {
     uint32_t ty = st & 0xF0u;
-    if ((ty == 0x90u || ty == 0x80u) && d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD) {
+    /* the pads: notes 36..51, or CCs 36..51 (a custom mode's pads set to CC: 127 pressed, 0 let go) */
+    if ((ty == 0x90u || ty == 0x80u || ty == 0xB0u) && d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD) {
         uint32_t k = d1 - MI_PAD_NOTE;
-        if (ty == 0x90u && d2) {
+        if ((ty == 0x90u || ty == 0xB0u) && d2) {
             mi_pad_held |= 1u << k;
             mi_pad_n[k]++;
         } else {

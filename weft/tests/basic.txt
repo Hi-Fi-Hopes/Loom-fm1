@@ -140,3 +140,9 @@ release SAVE
 wait 30
 expect preset 16
 wavstop
+# pads sent as CCs (a custom mode set to CC): MIXER
+midi BE 28 7F
+wait 20
+midi BE 28 00
+wait 30
+expect page 5
