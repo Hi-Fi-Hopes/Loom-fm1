@@ -1,0 +1,98 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Weft: what the UI (app.c) and the engine (engine.c) share. The UI writes the sound's parameters; the engine (the audio
+ * interrupt) reads them once a block. */
+#pragma once
+#include <stdint.h>
+
+#define WEFT_SR 44100.0f
+#define WEFT_TABLES 16           /* Loom's wavetables (../wavetables.h, tools/gen_tables.py) */
+#define NVOICE 8                 /* voices kept; VOICES (the VOICE page) sets how many play, 6 at the start */
+#define NENV 4
+#define NLFO 4
+
+/* the sound's parameters, each an int8 in its own range (PI in app.c). The order is the store's: add at the end */
+enum {
+    /* the oscillators: 1 and 2 wavetables, 3 a simple shape */
+    P_O1_TABLE, P_O1_POS, P_O1_SCAN, P_O1_SEMI, P_O1_FINE,
+    P_O2_TABLE, P_O2_POS, P_O2_SCAN, P_O2_SEMI, P_O2_FINE,
+    P_O3_WAVE, P_O3_SEMI, P_O3_FINE, P_NOISE_COL,
+    /* the mutators: the phase of oscillator 1 and 2 bent before the table is read */
+    P_M1_MODE, P_M1_AMT, P_M1_SRC,
+    P_M2_MODE, P_M2_AMT, P_M2_SRC,
+    /* the mixer */
+    P_MX_O1, P_MX_O2, P_MX_O3, P_MX_NOISE, P_MX_RING, P_MX_DRIVE, P_MX_SPREAD, P_MX_ROUTE,
+    /* the filters: 1 multimode, 2 after it (or beside it) */
+    P_F1_TYPE, P_F1_CUT, P_F1_RES, P_F1_ENV, P_F1_KEY, P_F1_LFO, P_F1_VEL,
+    P_F2_TYPE, P_F2_CUT, P_F2_RES, P_F2_ENV, P_F2_KEY,
+    /* the amp (its envelope is ENV 1) */
+    P_AMP_LVL, P_AMP_VEL, P_AMP_PAN,
+    /* four envelopes, 8 each: delay attack hold decay sustain release, and where the envelope goes, how far */
+    P_E1, P_E2 = P_E1 + 8, P_E3 = P_E2 + 8, P_E4 = P_E3 + 8,
+    /* four LFOs, 8 each: shape rate delay fade key-sync phase dest depth */
+    P_L1 = P_E4 + 8, P_L2 = P_L1 + 8, P_L3 = P_L2 + 8, P_L4 = P_L3 + 8,
+    /* the voice */
+    P_V_MODE = P_L4 + 8, P_V_GLIDE, P_V_BEND, P_V_DRIFT, P_V_VOICES, P_V_TRANS, P_V_TUNE,
+    /* the arpeggiator */
+    P_A_ON, P_A_MODE, P_A_DIV, P_A_OCT, P_A_GATE, P_A_TEMPO, P_A_LATCH, P_A_SWING,
+    /* the effects: chorus, the tempo-synced delay, the reverb */
+    P_CH_MIX, P_CH_RATE, P_CH_DEPTH,
+    P_DL_MIX, P_DL_TIME, P_DL_FB, P_DL_TONE,
+    P_RV_MIX, P_RV_SIZE, P_RV_TONE, P_RV_MOD, P_RV_FREEZE,
+    NPARAM
+};
+/* an envelope's and an LFO's own parameters, from its base */
+enum { E_DLY, E_ATK, E_HOLD, E_DEC, E_SUS, E_REL, E_DEST, E_AMT };
+enum { L_SHAPE, L_RATE, L_DLY, L_FADE, L_KEY, L_PHASE, L_DEST, L_DEPTH };
+
+enum { MUT_OFF, MUT_SYNC, MUT_BEND, MUT_PWM, MUT_MIRROR, MUT_FM, MUT_FOLD, MUT_CRUSH, NMUT };
+enum { MSRC_OTHER, MSRC_OSC3, NMSRC };          /* the FM mutator's source: the other wavetable, or oscillator 3 */
+enum { O3_SINE, O3_TRI, O3_SAW, O3_SQUARE, NO3 };
+enum { F1_LP12, F1_LP24, F1_BP, F1_HP, F1_NOTCH, NF1 };
+enum { F2_OFF, F2_LP, F2_BP, F2_HP, NF2 };
+enum { ROUTE_SERIES, ROUTE_PARALLEL, NROUTE };
+enum { LS_SINE, LS_TRI, LS_SAWUP, LS_SAWDN, LS_SQUARE, LS_SH, LS_DRIFT, NLS };
+enum { VM_POLY, VM_MONO, VM_LEGATO, NVM };
+enum { AM_UP, AM_DOWN, AM_UPDOWN, AM_ORDER, AM_RANDOM, AM_CHORD, NAM };
+#define NARP_DIV 6                       /* 1/4 1/8 1/8T 1/16 1/16T 1/32 */
+#define NDLY_DIV 8                       /* 1/16 1/8T 1/8 1/8D 1/4 1/4T 1/4D 1/2 */
+
+/* where an envelope or an LFO goes (phase 1's routing: one place each; the matrix comes later) */
+enum {
+    D_NONE, D_PITCH, D_O1_PITCH, D_O2_PITCH, D_O1_POS, D_O2_POS, D_MUT1, D_MUT2,
+    D_CUT1, D_CUT2, D_RES1, D_NOISE, D_LEVEL, D_PAN, ND
+};
+
+extern int8_t weft_p[NPARAM];            /* the sound, as the UI sets it */
+
+/* what the engine shows the screen */
+typedef struct {
+    volatile float lfo[NLFO];            /* -1..1 */
+    volatile float env[NENV];            /* the newest voice's envelopes, 0..1 */
+    volatile float pos[2];               /* oscillator 1 and 2's positions sounding, 0..1 (modulation included) */
+    volatile uint8_t arp_step;           /* bumped at each arpeggiated note */
+    volatile uint8_t shed;               /* voices let go by the overload guard, since the start */
+} weft_view_t;
+extern weft_view_t weft_view;
+
+#define SCOPE_N 1024u
+extern int16_t weft_scope[SCOPE_N];      /* the output, mono, before MASTER */
+extern volatile uint32_t weft_scope_w;
+
+void eng_init(void);
+void eng_render(int32_t *lr, uint32_t n, float gain);
+void eng_note_on(int note, int vel);     /* from the UI (queued to the audio interrupt) */
+void eng_note_off(int note);
+void eng_panic(void);
+void eng_overload(void);                 /* the render near its limit: the oldest voice let go now */
+/* MIDI, from the audio interrupt only (app_render, before eng_render) */
+void eng_isr_note_on(int note, int vel);
+void eng_isr_note_off(int note);
+void eng_isr_bend(int v14);              /* 0..16383, 8192 = none */
+void eng_isr_wheel(int v);               /* CC 1, 0..127: deepens LFO 1 */
+void eng_isr_sustain(int on);
+void eng_isr_all_off(void);
+int eng_voices(void);                    /* voices sounding */
+int eng_held(void);                      /* notes held (or latched) for the arpeggiator */
+/* a single-cycle frame as the screen draws it: table t, position 0..1, mutator mode and amount 0..1; out[n] in -1..1 */
+void eng_frame(int t, float pos, int mode, float amt, float *out, int n);
+const char *eng_table_name(int t);
