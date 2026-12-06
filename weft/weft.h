@@ -7,7 +7,9 @@
 #define WEFT_SR 44100.0f
 #define WEFT_TABLES 16           /* Loom's wavetables (../wavetables.h, tools/gen_tables.py) */
 /* (0.9) engines: the oscillators' TABLE goes on past the wavetables */
-enum { ENG_FM = WEFT_TABLES, ENG_PLUCK, ENG_RESO, NOSCT };
+enum { ENG_FM = WEFT_TABLES, ENG_PLUCK, ENG_RESO, ENG_SAW, ENG_PD, ENG_CHIP, ENG_CHORD, ENG_EP, ENG_ADD, ENG_VOX, NOSCT };
+#define NCHORD 10                        /* CHORD's chords */
+#define NPD 5                            /* PHASE's shapes */
 #define NRATIO 18
 #define NVOICE 8                 /* voices kept; VOICES (the VOICE page) sets how many play, 6 at the start */
 #define NENV 4
@@ -146,3 +148,6 @@ int eng_held(void);                      /* notes held (or latched) for the arpe
 void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o);   /* o: oscillator 1 or 2 (0, 1) */
 extern const float ENG_RATIO[NRATIO];
 const char *eng_table_name(int t);
+const char *eng_pd_name(int v);         /* PHASE's SHAPE, 0..127 */
+const char *eng_chip_arp_name(int v);   /* CHIP's ARP, 0..127 */
+const char *eng_chord_name(float pos);  /* CHORD's chord at a POSITION 0..1 */

@@ -170,3 +170,22 @@ other preset). They live in five store objects at 0xC2000-0xCBFFF; 0.9's 16 move
 Chapmania 33-48: NYLON DUSK, HARP LIGHT, KOTO RAIN, DULCIMER DRIFT, SOFT MARIMBA, HANDPAN DREAM, TEMPLE BELLS,
 GLASS HARMONICS, BOWED METAL, BREATH PIPES, KALIMBA, STRING AND GLASS, PLUCK CASCADE, BELL RAIN, BOWED STRINGS,
 PRESSURE PANS.
+
+## Seven more engines and 16 more presets (0.11)
+
+TABLE now runs on past RESONATOR. Each engine's three own controls are on OSC n ENGINE; turning TABLE to an engine
+sets them to a sensible start.
+
+| Engine | POSITION | Controls |
+| --- | --- | --- |
+| SUPERSAW | detune (7 saws) | MIX (centre vs sides), SUB, DRIFT |
+| PHASE | how far the phase is bent | SHAPE (saw, square, pulse, reso saw, reso tri), FOLD, SUB |
+| CHIP | pulse width (12.5, 25, 50, 75 %) | BITS, ARP (off, octave, major, minor), NOISE |
+| CHORD | which chord (octaves, fifths, sus4, major, minor, maj7, min7, add9, open 9, cluster) | WAVE (sine to saw), SPREAD (voicing), DETUNE |
+| E-PIANO | hardness of the hammer | TINE, BARK (velocity bite), DECAY |
+| ADDITIVE | brightness (8 partials) | ODD/EVEN, STRETCH, SHIMMER |
+| FORMANT | the vowel (a, e, i, o, u) | BREATH, SIZE, SOFT |
+
+Chapmania 49-64: DREAM SAWS, SAW CATHEDRAL, CZ BRASS, RESO SWEEP, FOLD GLASS, 8-BIT LULLABY, CHIP ARPS, CHORD MEMORY,
+MINOR NINES PAD, TINE PIANO, DUSTY RHODES, ORGAN DRAWBARS, HOLLOW SHIMMER, HAZE CHOIR, SOFT MONO BASS, WOODEN MALLETS.
+User slots now start at preset 192 (USER 1); saved user sounds keep their slot.

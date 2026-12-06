@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.10"
+#define WEFT_VERSION "0.11"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -240,12 +240,28 @@ static int page_param(int pg, int k)
         return (o ? P_O2_E1 : P_O1_E1) + 2;
     return p;
 }
+static void eng_defaults(int p)           /* TABLE turned to an engine: its own three to their starting values */
+{
+    static const int8_t D[NOSCT - ENG_PLUCK][3] = {{70, 30, 80}, {70, 30, 80}, {64, 0, 30}, {0, 0, 0}, {127, 0, 0},
+                                                   {40, 0, 20}, {60, 50, 60}, {64, 0, 30}, {20, 64, 40}};
+    int t, k;
+    if (p != P_O1_TABLE && p != P_O2_TABLE)
+        return;
+    t = weft_p[p];
+    if (t < ENG_PLUCK || t >= NOSCT)
+        return;
+    for (k = 0; k < 3; k++)
+        weft_p[(p == P_O2_TABLE ? P_O2_E1 : P_O1_E1) + k] = D[t - ENG_PLUCK][k];
+}
 static const char *pname(int p)
 {
-    static const char *const EN[2][3] = {{"DECAY", "PICK", "TONE"}, {"DECAY", "EXCITE", "BRIGHT"}};
+    static const char *const EN[NOSCT - ENG_PLUCK][3] = {
+        {"DECAY", "PICK", "TONE"}, {"DECAY", "EXCITE", "BRIGHT"}, {"MIX", "SUB", "DRIFT"}, {"SHAPE", "FOLD", "SUB"},
+        {"BITS", "ARP", "NOISE"}, {"WAVE", "SPREAD", "DETUNE"}, {"TINE", "BARK", "DECAY"},
+        {"ODD/EVEN", "STRETCH", "SHIMMER"}, {"BREATH", "SIZE", "SOFT"}};
     if (p >= P_O1_E1 && p <= P_O2_E3) {
         int o = p >= P_O2_E1, t = weft_p[o ? P_O2_TABLE : P_O1_TABLE];
-        return EN[t == ENG_RESO][(p - P_O1_E1) % 3];
+        return t >= ENG_PLUCK && t < NOSCT ? EN[t - ENG_PLUCK][(p - P_O1_E1) % 3] : PI[p].name;
     }
     return PI[p].name;
 }
@@ -290,6 +306,21 @@ static void signed_text(int v, char *b)
 static void param_text(int p, int v, char *b, int short_dest)
 {
     b[0] = 0;
+    if ((p == P_O1_POS || p == P_O2_POS) && weft_p[p == P_O2_POS ? P_O2_TABLE : P_O1_TABLE] == ENG_CHORD) {
+        text_cat(b, eng_chord_name((float)v / 127.0f));   /* CHORD's POSITION: the chord */
+        return;
+    }
+    if (p >= P_O1_E1 && p <= P_O2_E3) {  /* PHASE's SHAPE and CHIP's ARP by name */
+        int o = p >= P_O2_E1, t = weft_p[o ? P_O2_TABLE : P_O1_TABLE], k = (p - P_O1_E1) % 3;
+        if (t == ENG_PD && k == 0) {
+            text_cat(b, eng_pd_name(v));
+            return;
+        }
+        if (t == ENG_CHIP && k == 1) {
+            text_cat(b, eng_chip_arp_name(v));
+            return;
+        }
+    }
     switch (PI[p].kind) {
     case K_TABLE: text_cat(b, eng_table_name(v)); break;
     case K_MUT: text_cat(b, MUT_NAME[(uint32_t)v % NMUT]); break;
@@ -373,8 +404,8 @@ static void param_text(int p, int v, char *b, int short_dest)
 }
 
 /* ------------------------------------------------------------ presets --- */
-/* 48 factory sounds (each the defaults with a few values changed) and 64 of the player's (SAVE + white key) */
-#define NFACTORY 48
+/* 64 factory sounds (each the defaults with a few values changed) and 64 of the player's (SAVE + white key) */
+#define NFACTORY 64
 #define NUSER 64
 /* the presets in turn: Loom's 128 (its 8 banks of 16; program change 0..127 picks them), Weft's own 16, the
  * player's 16 */
@@ -543,6 +574,53 @@ static const factory_t FACTORY[NFACTORY] = {
 #undef RES1
 #undef RES2
 #undef PLUCKED
+#undef MT
+    /* (0.11) SUPERSAW, PHASE, CHIP, CHORD, E-PIANO, ADDITIVE, FORMANT; a mono bass, mallets: 49-64 */
+#define MT(k, s, d, amt) P_MT + 4 * (k) + MT_SRC, s, P_MT + 4 * (k) + MT_DST, d, P_MT + 4 * (k) + MT_AMT, amt
+#define ENG1(t, a, b, c, pos) P_O1_TABLE, t, P_O1_E1, a, P_O1_E2, b, P_O1_E3, c, P_O1_POS, pos
+#define ENG2(t, a, b, c, pos) P_O2_TABLE, t, P_O2_E1, a, P_O2_E2, b, P_O2_E3, c, P_O2_POS, pos
+#define KEYS(d, s, r) P_E1 + E_ATK, 0, P_E1 + E_DEC, d, P_E1 + E_SUS, s, P_E1 + E_REL, r
+#define SLOW(a, r) P_E1 + E_ATK, a, P_E1 + E_SUS, 120, P_E1 + E_REL, r
+    {"DREAM SAWS", {ENG1(ENG_SAW, 70, 20, 60, 45), P_MX_O2, 0, P_F1_TYPE, F1_LADDER, P_F1_CUT, 62, P_F1_RES, 25,
+                    P_F1_ENV, 15, SLOW(70, 95), P_CH_MIX, 50, P_RV_MIX, 80, P_RV_SIZE, 115, P_DL_MIX, 25, END}},
+    {"SAW CATHEDRAL", {ENG1(ENG_SAW, 90, 40, 90, 70), ENG2(ENG_SAW, 60, 0, 70, 50), P_O2_SEMI, 12, P_MX_O2, 50,
+                       P_F1_CUT, 70, SLOW(100, 115), P_RV_MIX, 105, P_RV_SIZE, 125, P_RV_SHIM, 50, P_RV_PRE, 30, END}},
+    {"CZ BRASS", {ENG1(ENG_PD, 0, 0, 40, 20), P_MX_O2, 0, P_E3 + E_ATK, 40, P_E3 + E_DEC, 80, P_E3 + E_SUS, 60,
+                  P_E3 + E_DEST, D_O1_POS, P_E3 + E_AMT, 45, SLOW(30, 60), P_CH_MIX, 40, P_RV_MIX, 45, END}},
+    {"RESO SWEEP", {ENG1(ENG_PD, 64, 0, 50, 10), P_MX_O2, 0, P_L1 + L_SHAPE, LS_TRI, P_L1 + L_RATE, 10,
+                    P_L1 + L_DEST, D_O1_POS, P_L1 + L_DEPTH, 60, SLOW(60, 90), P_DL_MIX, 35, P_DL_TIME, 5, P_DL_FB, 55,
+                    P_RV_MIX, 70, END}},
+    {"FOLD GLASS", {ENG1(ENG_PD, 0, 60, 0, 35), ENG2(ENG_FM, 0, 0, 0, 30), P_O2_RATIO, 16, P_MX_O2, 30, KEYS(95, 20, 90),
+                    P_E3 + E_DEC, 70, P_E3 + E_SUS, 0, P_E3 + E_DEST, D_MUT1, P_RV_MIX, 70, P_DL_MIX, 30, END}},
+    {"8-BIT LULLABY", {ENG1(ENG_CHIP, 127, 0, 0, 40), P_MX_O2, 0, KEYS(70, 50, 50), P_F1_CUT, 90, P_DL_MIX, 45,
+                       P_DL_MODE, DLM_PING, P_DL_TIME, 4, P_DL_FB, 55, P_RV_MIX, 55, END}},
+    {"CHIP ARPS", {ENG1(ENG_CHIP, 80, 70, 0, 60), P_MX_O2, 0, KEYS(60, 40, 40), P_F1_CUT, 95, P_DL_MIX, 35, P_DL_TIME, 3,
+                   P_RV_MIX, 40, END}},
+    {"CHORD MEMORY", {ENG1(ENG_CHORD, 70, 80, 30, 75), P_MX_O2, 0, P_F1_TYPE, F1_LADDER, P_F1_CUT, 55, P_F1_RES, 30,
+                      P_F1_ENV, 30, P_E2 + E_DEC, 70, P_E2 + E_SUS, 20, KEYS(90, 60, 80), P_RV_MIX, 70, P_DL_MIX, 30,
+                      END}},
+    {"MINOR NINES PAD", {ENG1(ENG_CHORD, 20, 100, 50, 85), P_MX_O2, 0, SLOW(90, 110), P_CH_MIX, 70, P_RV_MIX, 95,
+                         P_RV_SIZE, 120, P_V_DRIFT, 30, END}},
+    {"TINE PIANO", {ENG1(ENG_EP, 60, 60, 60, 45), ENG2(ENG_EP, 0, 30, 50, 25), P_O2_FINE, 7, P_MX_O2, 60,
+                    KEYS(100, 30, 70), P_CH_MIX, 60, P_CH_RATE, 25, P_RV_MIX, 45, END}},
+    {"DUSTY RHODES", {ENG1(ENG_EP, 30, 80, 40, 30), P_MX_O2, 0, KEYS(100, 25, 60), P_LO_BITS, 30, P_LO_RATE, 20,
+                      P_TP_WOW, 40, P_TP_FLUT, 25, P_TP_SAT, 30, P_CH_MIX, 50, P_RV_MIX, 50, END}},
+    {"ORGAN DRAWBARS", {ENG1(ENG_ADD, 64, 0, 10, 60), P_MX_O2, 0, P_E1 + E_ATK, 5, P_E1 + E_SUS, 127, P_E1 + E_REL, 20,
+                        P_CH_MIX, 90, P_CH_RATE, 60, P_RV_MIX, 40, END}},
+    {"HOLLOW SHIMMER", {ENG1(ENG_ADD, 0, 15, 90, 80), P_MX_O2, 0, SLOW(100, 115), P_RV_MIX, 100, P_RV_SIZE, 125,
+                        P_RV_SHIM, 60, P_DL_MIX, 25, END}},
+    {"HAZE CHOIR", {ENG1(ENG_VOX, 30, 64, 50, 15), ENG2(ENG_VOX, 30, 50, 50, 60), P_O2_FINE, -8, P_MX_O1, 127, P_MX_O2, 120,
+                    P_L1 + L_SHAPE, LS_DRIFT, P_L1 + L_RATE, 10, P_L1 + L_DEST, D_O1_POS, P_L1 + L_DEPTH, 40,
+                    SLOW(90, 105), P_CH_MIX, 70, P_RV_MIX, 95, P_RV_SIZE, 120, END}},
+    {"SOFT MONO BASS", {P_V_MODE, VM_LEGATO, P_V_GLIDE, 40, ENG1(ENG_SAW, 30, 90, 0, 15), P_MX_O2, 0, P_MX_O3, 70,
+                        P_O3_SEMI, -12, P_F1_TYPE, F1_LADDER, P_F1_CUT, 35, P_F1_RES, 40, P_F1_ENV, 35, P_E2 + E_DEC, 60,
+                        P_E2 + E_SUS, 20, P_E1 + E_SUS, 115, P_E1 + E_REL, 30, P_RV_MIX, 15, END}},
+    {"WOODEN MALLETS", {P_O1_TABLE, ENG_RESO, P_O1_E1, 45, P_O1_E2, 0, P_O1_E3, 35, P_O1_POS, 28, P_MX_O2, 0, KEYS(70, 0, 70), P_F1_CUT, 110, P_DL_MIX, 25, P_DL_TIME, 4, P_DL_FB, 40,
+                        P_RV_MIX, 55, END}},
+#undef ENG1
+#undef ENG2
+#undef KEYS
+#undef SLOW
 #undef MT
 };
 
@@ -1021,6 +1099,7 @@ static void cell_turn(int k, int e, int from_midi)
     if (v == weft_p[p])
         return;
     weft_p[p] = (int8_t)v;
+    eng_defaults(p);
     if (p < P_VIS_MODE || p >= P_KEEP_END)   /* (the visuals and MPE set-up are not the sound: no star) */
         ui.edited = 1;
     ui.dirty = 1;

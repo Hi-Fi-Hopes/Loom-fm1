@@ -41,7 +41,19 @@ static inline float midi_hz(float note) { return 440.0f * fm_exp2f((note - 69.0f
 const char *eng_table_name(int t)
 {
     t = (int)((uint32_t)t % NOSCT);
-    return t == ENG_FM ? "FM" : t == ENG_PLUCK ? "STRING" : t == ENG_RESO ? "RESONATOR" : WT_NAME[t];
+    switch (t) {
+    case ENG_FM: return "FM";
+    case ENG_PLUCK: return "STRING";
+    case ENG_RESO: return "RESONATOR";
+    case ENG_SAW: return "SUPERSAW";
+    case ENG_PD: return "PHASE";
+    case ENG_CHIP: return "CHIP";
+    case ENG_CHORD: return "CHORD";
+    case ENG_EP: return "E-PIANO";
+    case ENG_ADD: return "ADDITIVE";
+    case ENG_VOX: return "FORMANT";
+    default: return WT_NAME[t];
+    }
 }
 const float ENG_RATIO[NRATIO] = {0.5f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 11.0f,
                                  13.0f, 1.414f, 2.76f, 5.4f};
@@ -214,35 +226,6 @@ static inline float fold(float s, float amt)   /* a sine folder: soft at 0, more
     return fm_sin_pi(fm_clampf(s * (0.5f + amt * 3.5f), -8.0f, 8.0f) * 0.5f);
 }
 
-void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o)
-{
-    int i;
-    float ratio = ENG_RATIO[(uint32_t)weft_p[o ? P_O2_RATIO : P_O1_RATIO] % NRATIO];
-    t = (int)((uint32_t)t % NOSCT);
-    for (i = 0; i < n; i++) {
-        float ph = (float)i / (float)n;
-        float fm = mode == MUT_FM ? fm_sinf(6.2831853f * ph) : 0.0f, s;
-        if (t == ENG_PLUCK) {            /* the string at its pluck: a bend at PICK */
-            float pk = 0.08f + 0.42f * u7(weft_p[o ? P_O2_E2 : P_O1_E2]);
-            s = ph < pk ? ph / pk : (1.0f - ph) / (1.0f - pk);
-            s = (s * 2.0f - 1.0f) * (0.3f + 0.7f * pos);
-        } else if (t == ENG_RESO) {      /* its four partials, as POSITION tunes them */
-            float fp = pos * 3.999f, u;
-            int st = (int)fp, k;
-            u = fp - (float)st;
-            s = 0.0f;
-            for (k = 0; k < NRES; k++)
-                s += fm_sinf(6.2831853f * ph * (RES_SET[st][k] + (RES_SET[st + 1][k] - RES_SET[st][k]) * u)) / (float)(k + 1);
-            s *= 0.55f;
-        } else if (t == ENG_FM) {        /* one cycle, the modulator in step (no feedback: a picture) */
-            float mp = mutate(ph, mode, amt, fm);
-            s = fm_sinf(6.2831853f * mp + pos * pos * 8.0f * fm_sinf(6.2831853f * ph * (ratio < 1.0f ? 1.0f : fm_floorf(ratio))));
-        } else {
-            s = wt_read(t, 0, pos, mutate(ph, mode, amt, fm));
-        }
-        out[i] = mode == MUT_FOLD ? fold(s, amt) : s;
-    }
-}
 
 /* polyBLEP: the step's corner rounded over a sample either side (oscillator 3's saw and square) */
 static inline float blep(float t, float dt)
@@ -264,6 +247,310 @@ static inline float osc3(float ph, float dt, int wave)
     case O3_SAW: return 1.0f - 2.0f * ph + blep(ph, dt);
     case O3_SQUARE: return (ph < 0.5f ? 1.0f : -1.0f) + blep(ph, dt) - blep(wrap1(ph + 0.5f), dt);
     default: return fm_sin_pi(2.0f * ph - 1.0f) * -1.0f;
+    }
+}
+
+/* SUPERSAW: seven saws spread around the note (POSITION: how far), the middle one against the six (MIX), a saw an
+ * octave down (SUB), and a slow wander of the spread (DRIFT). PHASE: a sine whose phase is bent (POSITION: how far):
+ * SAW, SQUARE, PULSE, and two resonant shapes (a rising partial inside a falling window); FOLD after, a SUB sine.
+ * CHIP: a pulse in four widths (POSITION), fewer BITS, a fast ARP (octave, major, minor) and NOISE */
+static const float SAW_OFF[7] = {0.0f, -0.110023f, -0.062884f, -0.019524f, 0.019912f, 0.062165f, 0.107452f};
+typedef struct { float ph[8], aux, nz, t; uint8_t hit; } misc_t;   /* each oscillator's: phases, a slow phase, a
+                                                                     * noise hold, the time since the note (E-PIANO) */
+typedef struct { float det, cg, sg, sub, norm, a, b, c; int shape; float f[9], amp[8], mul[8]; } misc_c;
+/* CHORD: four voices a chord apart (POSITION picks the chord), WAVE sine .. saw, SPREAD (open voicing), DETUNE.
+ * E-PIANO: a sine bent by another at the same pitch, brightest at the strike and fading (TONE, DECAY), harder when
+ * played harder (BARK), a high TINE ringing briefly. ADDITIVE: eight harmonics, POSITION from one to all of them,
+ * ODD/EVEN, STRETCH (out of tune, bell-like), SHIMMER (each slowly coming and going). FORMANT: a voice: a pulse and
+ * BREATH through three formants, POSITION the vowel (A E I O U), SIZE (smaller, higher), SOFT (a rounder source) */
+static const int8_t CHORDS[NCHORD][4] = {{0, 12, 19, 24}, {0, 7, 12, 19}, {0, 5, 7, 12}, {0, 4, 7, 12},
+                                         {0, 3, 7, 12}, {0, 4, 7, 11}, {0, 3, 7, 10}, {0, 4, 7, 14},
+                                         {0, 7, 14, 16}, {0, 2, 5, 7}};
+const char *eng_chord_name(float pos)
+{
+    static const char *const N[NCHORD] = {"OCTAVES", "FIFTHS", "SUS4", "MAJOR", "MINOR", "MAJ 7", "MIN 7", "ADD 9",
+                                          "OPEN 9", "CLUSTER"};
+    int i = (int)(pos * (float)NCHORD);
+    return N[i < 0 ? 0 : i >= NCHORD ? NCHORD - 1 : i];
+}
+static const float VOWEL[5][3][2] = {      /* Hz, gain: A E I O U */
+    {{800.0f, 1.0f}, {1150.0f, 0.5f}, {2900.0f, 0.025f}}, {{350.0f, 1.0f}, {2000.0f, 0.1f}, {2800.0f, 0.18f}},
+    {{270.0f, 1.0f}, {2140.0f, 0.25f}, {2950.0f, 0.05f}}, {{450.0f, 1.0f}, {800.0f, 0.28f}, {2830.0f, 0.08f}},
+    {{325.0f, 1.0f}, {700.0f, 0.16f}, {2700.0f, 0.02f}}};
+const char *eng_pd_name(int v)
+{
+    static const char *const N[NPD] = {"SAW", "SQUARE", "PULSE", "RESO SAW", "RESO TRI"};
+    return N[(uint32_t)v * NPD / 128u];
+}
+const char *eng_chip_arp_name(int v)
+{
+    static const char *const N[4] = {"OFF", "OCTAVE", "MAJOR", "MINOR"};
+    return N[(uint32_t)v * 4u / 128u];
+}
+static inline float saw_bl(float ph, float dt) { return 1.0f - 2.0f * ph + blep(ph, dt); }
+static inline float misc_run(misc_t *s, const misc_c *c, int t, float inc)
+{
+    int k;
+    float out = 0.0f;
+    switch (t) {
+    case ENG_SAW:
+        for (k = 0; k < 7; k++) {
+            float dt = inc * (1.0f + SAW_OFF[k] * c->det);
+            s->ph[k] = wrap1(s->ph[k] + dt);
+            out += saw_bl(s->ph[k], dt) * (k ? c->sg : c->cg);
+        }
+        if (c->sub > 0.0f) {
+            s->ph[7] = wrap1(s->ph[7] + inc * 0.5f);
+            out += saw_bl(s->ph[7], inc * 0.5f) * c->sub;
+        }
+        return out * c->norm;
+    case ENG_PD: {
+        float ph, p, d = c->a, w;
+        s->ph[0] = wrap1(s->ph[0] + inc);
+        ph = s->ph[0];
+        switch (c->shape) {
+        case 0: {                            /* SAW: the first half of the cycle squeezed */
+            float k2 = 0.5f - 0.49f * d;
+            p = ph < k2 ? 0.5f * ph / k2 : 0.5f + 0.5f * (ph - k2) / (1.0f - k2);
+            out = fm_cosf(6.2831853f * p);
+            break;
+        }
+        case 1: {                            /* SQUARE: each half turns fast, then holds */
+            float k2 = 1.0f - 0.95f * d, q = ph < 0.5f ? ph * 2.0f : ph * 2.0f - 1.0f;
+            p = (ph < 0.5f ? 0.0f : 0.5f) + 0.5f * (q < k2 ? q / k2 : 1.0f);
+            out = fm_cosf(6.2831853f * p);
+            break;
+        }
+        case 2: {                            /* PULSE: one fast turn, then rest */
+            float k2 = 1.0f - 0.95f * d;
+            p = ph < k2 ? ph / k2 : 1.0f;
+            out = fm_cosf(6.2831853f * p);
+            break;
+        }
+        default:                             /* RESO SAW / TRI: a partial rising with POSITION, in a window */
+            w = c->shape == 3 ? 1.0f - ph : 1.0f - fm_fabsf(2.0f * ph - 1.0f);
+            out = w * fm_cosf(6.2831853f * ph * (1.0f + d * 14.0f)) * 1.4f;
+            break;
+        }
+        if (c->b > 0.0f)
+            out = fold(out, c->b);
+        if (c->sub > 0.0f) {
+            s->ph[1] = wrap1(s->ph[1] + inc * 0.5f);
+            out += fm_sinf(6.2831853f * s->ph[1]) * c->sub;
+        }
+        return out;
+    }
+    case ENG_CHORD:
+        for (k = 0; k < 4; k++) {
+            float dt = inc * c->mul[k], sw;
+            s->ph[k] = wrap1(s->ph[k] + dt);
+            sw = c->a > 0.0f ? saw_bl(s->ph[k], dt) : 0.0f;
+            out += (fm_sinf(6.2831853f * s->ph[k]) * (1.0f - c->a) + sw * c->a) * c->amp[k];
+        }
+        return out * 0.42f;
+    case ENG_EP: {
+        float idx, m;
+        if (s->hit) {
+            s->hit = 0;
+            s->t = 0.0f;
+            s->ph[0] = s->ph[1] = s->ph[2] = 0.0f;
+        }
+        s->t += INV_SR;
+        s->ph[0] = wrap1(s->ph[0] + inc);
+        s->ph[1] = wrap1(s->ph[1] + inc);
+        idx = c->a * fm_exp2f(-s->t * c->b) + c->c;           /* the strike's brightness, fading, and what stays */
+        m = fm_sinf(6.2831853f * s->ph[1]);
+        out = fm_sinf(6.2831853f * s->ph[0] + idx * m);
+        if (c->sub > 0.0f && inc * 14.0f < 0.45f) {          /* the tine */
+            s->ph[2] = wrap1(s->ph[2] + inc * 14.0f);
+            out += fm_sinf(6.2831853f * s->ph[2]) * c->sub * fm_exp2f(-s->t * 22.0f);
+        }
+        return out * 0.8f;
+    }
+    case ENG_ADD: {
+        s->ph[0] = wrap1(s->ph[0] + inc);
+        if (c->det <= 0.0f) {                /* in tune: the harmonics by the sines' recurrence */
+            float th = 6.2831853f * s->ph[0], s1 = fm_sinf(th), c2 = 2.0f * fm_cosf(th), sp = 0.0f, sn = s1;
+            for (k = 0; k < 8; k++) {
+                out += sn * c->amp[k];
+                {
+                    float nx = c2 * sn - sp;
+                    sp = sn;
+                    sn = nx;
+                }
+            }
+        } else {
+            for (k = 0; k < 8; k++) {
+                if (c->amp[k] == 0.0f)
+                    continue;
+                if (k)
+                    s->ph[k] = wrap1(s->ph[k] + inc * c->mul[k]);
+                out += fm_sinf(6.2831853f * s->ph[k ? k : 0]) * c->amp[k];
+            }
+        }
+        return out * c->norm;
+    }
+    case ENG_VOX: {
+        float src, dt = inc;
+        s->ph[0] = wrap1(s->ph[0] + dt);
+        src = saw_bl(s->ph[0], dt) * (1.0f - c->c) + fm_sinf(6.2831853f * s->ph[0]) * c->c;   /* (SOFT) */
+        s->nz += (noise() - s->nz) * 0.5f;
+        src = src * (1.0f - c->b * 0.6f) + s->nz * c->b;
+        for (k = 0; k < 3; k++) {            /* three formants in parallel (two-pole resonators) */
+            float y = c->f[3 * k + 2] * src + c->f[3 * k] * s->ph[2 + 2 * k] - c->f[3 * k + 1] * s->ph[3 + 2 * k];
+            s->ph[3 + 2 * k] = s->ph[2 + 2 * k];
+            s->ph[2 + 2 * k] = y;
+            out += y;
+        }
+        return out * 0.3f;
+    }
+    default: {                               /* CHIP */
+        static const float ARPS[4][4] = {{1.0f, 1.0f, 1.0f, 1.0f}, {1.0f, 2.0f, 1.0f, 2.0f},
+                                         {1.0f, 1.259921f, 1.498307f, 2.0f}, {1.0f, 1.189207f, 1.498307f, 2.0f}};
+        float dt, duty = c->a, q = c->b;
+        int step;
+        s->aux = wrap1(s->aux + 4.5f * INV_SR);     /* (the arpeggio: 18 steps a second, 4 to a turn) */
+        step = (int)(s->aux * 4.0f) & 3;
+        dt = inc * ARPS[c->shape][step];
+        s->ph[0] = wrap1(s->ph[0] + dt);
+        out = (s->ph[0] < duty ? 1.0f : -1.0f) + blep(s->ph[0], dt) - blep(wrap1(s->ph[0] + 1.0f - duty), dt);
+        if (c->c > 0.0f) {                   /* noise, held for a short while (its pitch follows the note) */
+            s->ph[1] += dt * 8.0f;
+            if (s->ph[1] >= 1.0f) {
+                s->ph[1] -= fm_floorf(s->ph[1]);
+                s->nz = noise();
+            }
+            out = out * (1.0f - c->c) + s->nz * c->c;
+        }
+        if (q < 127.0f)
+            out = fm_floorf(out * q * 0.5f + 0.5f) / (q * 0.5f);
+        return out * 0.6f;
+    }
+    }
+}
+static void misc_coefs(misc_c *c, misc_t *s, int t, float pos, const float *ep)
+{
+    switch (t) {
+    case ENG_SAW:
+        s->aux = wrap1(s->aux + SUB_DT * 0.13f);
+        c->det = pos * pos * 0.9f + pos * 0.1f + ep[2] * 0.08f * fm_sinf(6.2831853f * s->aux) * (0.2f + pos);
+        c->cg = 1.0f - 0.55f * ep[0];
+        c->sg = 0.2f + 0.6f * ep[0];
+        c->sub = ep[1] * 0.8f;
+        c->norm = 1.0f / (c->cg + 2.4f * c->sg + c->sub * 0.7f);
+        break;
+    case ENG_PD:
+        c->a = pos;
+        c->shape = (int)(ep[0] * 127.0f + 0.5f) * NPD / 128;
+        c->b = ep[1];
+        c->sub = ep[2] * ep[2] * 0.7f;
+        break;
+    case ENG_CHORD: {
+        int ch = (int)(pos * (float)NCHORD), k;
+        if (ch >= NCHORD)
+            ch = NCHORD - 1;
+        c->a = ep[0];
+        for (k = 0; k < 4; k++) {
+            float semi = (float)CHORDS[ch][k] + ((k & 1) && ep[1] > 0.5f ? 12.0f : 0.0f)
+                         + (k == 3 && ep[1] > 0.8f ? 12.0f : 0.0f);
+            semi += ep[2] * 0.3f * (k == 0 ? 0.0f : (k & 1) ? 1.0f : -1.0f);
+            c->mul[k] = fm_exp2f(semi * (1.0f / 12.0f));
+            c->amp[k] = k ? 0.8f : 1.0f;
+        }
+        break;
+    }
+    case ENG_EP:
+        c->a = (0.5f + pos * 4.5f) * (1.0f + ep[1] * 1.5f * (s->nz - 0.5f));   /* (nz: the note's velocity, at the hit) */
+        c->b = 0.4f + (1.0f - ep[2]) * 6.0f;
+        c->c = pos * 0.35f;
+        c->sub = ep[0] * 0.5f;
+        break;
+    case ENG_ADD: {
+        int k;
+        float tot = 0.0f, bright = pos * pos * 3.0f + 0.05f;
+        c->det = ep[1] * 0.06f;
+        s->aux = wrap1(s->aux + SUB_DT * 0.21f);
+        for (k = 0; k < 8; k++) {
+            float h = (float)(k + 1), a = fm_exp2f(-(h - 1.0f) / bright * 1.5f), odd = (k & 1) ? 0.0f : 1.0f;
+            float sh = 1.0f - ep[2] * 0.5f * (1.0f + fm_sinf(6.2831853f * (s->aux * (1.0f + 0.37f * h) + 0.13f * h)));
+            c->mul[k] = fm_exp2f(fm_log2f(h) * (1.0f + c->det)) ;
+            a *= ep[0] < 0.5f ? (odd + (1.0f - odd) * ep[0] * 2.0f) : ((1.0f - odd) + odd * (2.0f - ep[0] * 2.0f));
+            a *= k ? sh : 1.0f;
+            c->amp[k] = a;
+            tot += a;
+        }
+        c->norm = 1.0f / fm_maxf(tot * 0.7f, 1.0f);
+        break;
+    }
+    case ENG_VOX: {
+        int k, v0;
+        float fp = pos * 3.999f, u, size = 0.75f + ep[1] * 0.6f;
+        v0 = (int)fp;
+        u = fp - (float)v0;
+        c->b = ep[0];
+        c->c = ep[2];
+        for (k = 0; k < 3; k++) {
+            float hz = (VOWEL[v0][k][0] + (VOWEL[v0 + 1][k][0] - VOWEL[v0][k][0]) * u) * size;
+            float g = VOWEL[v0][k][1] + (VOWEL[v0 + 1][k][1] - VOWEL[v0][k][1]) * u, bw = 60.0f + 20.0f * (float)k;
+            float r = fm_exp2f(-3.14159265f * bw * INV_SR * 1.442695f), w = 6.2831853f * fm_minf(hz, 18000.0f) * INV_SR;
+            c->f[3 * k] = 2.0f * r * fm_cosf(w);
+            c->f[3 * k + 1] = r * r;
+            c->f[3 * k + 2] = (1.0f - r) * g * 2.5f;
+        }
+        break;
+    }
+    default:
+        c->a = pos < 0.25f ? 0.125f : pos < 0.5f ? 0.25f : pos < 0.75f ? 0.5f : 0.75f;
+        c->b = ep[0] >= 0.99f ? 127.0f : fm_exp2f(1.0f + ep[0] * 6.0f);   /* 2 .. 128 steps */
+        c->shape = (int)(ep[1] * 127.0f + 0.5f) * 4 / 128;
+        c->c = ep[2];
+        break;
+    }
+}
+
+void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o)
+{
+    int i;
+    float ratio = ENG_RATIO[(uint32_t)weft_p[o ? P_O2_RATIO : P_O1_RATIO] % NRATIO];
+    t = (int)((uint32_t)t % NOSCT);
+    for (i = 0; i < n; i++) {
+        float ph = (float)i / (float)n;
+        float fm = mode == MUT_FM ? fm_sinf(6.2831853f * ph) : 0.0f, s;
+        if (t >= ENG_SAW) {              /* one cycle of it, run (the supersaw's saws in step) */
+            static misc_t st;
+            misc_c c;
+            float ep[3];
+            int k;
+            if (i == 0) {
+                for (k = 0; k < 8; k++)
+                    st.ph[k] = 0.0f;
+                st.aux = st.nz = 0.0f;
+            }
+            for (k = 0; k < 3; k++)
+                ep[k] = u7(weft_p[(o ? P_O2_E1 : P_O1_E1) + k]);
+            misc_coefs(&c, &st, t, pos, ep);
+            if (t == ENG_SAW)
+                c.det = 0.0f;
+            s = misc_run(&st, &c, t, 1.0f / (float)n);
+        } else if (t == ENG_PLUCK) {     /* the string at its pluck: a bend at PICK */
+            float pk = 0.08f + 0.42f * u7(weft_p[o ? P_O2_E2 : P_O1_E2]);
+            s = ph < pk ? ph / pk : (1.0f - ph) / (1.0f - pk);
+            s = (s * 2.0f - 1.0f) * (0.3f + 0.7f * pos);
+        } else if (t == ENG_RESO) {      /* its four partials, as POSITION tunes them */
+            float fp = pos * 3.999f, u;
+            int st = (int)fp, k;
+            u = fp - (float)st;
+            s = 0.0f;
+            for (k = 0; k < NRES; k++)
+                s += fm_sinf(6.2831853f * ph * (RES_SET[st][k] + (RES_SET[st + 1][k] - RES_SET[st][k]) * u)) / (float)(k + 1);
+            s *= 0.55f;
+        } else if (t == ENG_FM) {        /* one cycle, the modulator in step (no feedback: a picture) */
+            float mp = mutate(ph, mode, amt, fm);
+            s = fm_sinf(6.2831853f * mp + pos * pos * 8.0f * fm_sinf(6.2831853f * ph * (ratio < 1.0f ? 1.0f : fm_floorf(ratio))));
+        } else {
+            s = wt_read(t, 0, pos, mutate(ph, mode, amt, fm));
+        }
+        out[i] = mode == MUT_FOLD ? fold(s, amt) : s;
     }
 }
 
@@ -365,6 +652,7 @@ typedef struct {
     fmop_t fmo[2];                       /* the FM engine's modulators */
     pluck_t pl[2];                       /* STRING's */
     reso_t rs[2];                        /* RESONATOR's */
+    misc_t ms[2];                        /* SUPERSAW's, PHASE's, CHIP's */
     float out1, out2, out3;              /* last samples (the FM mutators) */
     float scan_ph[2];                    /* each wavetable's own slow scan */
     float ncol;                          /* the noise's colour filter */
@@ -433,6 +721,8 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
         v->vel = vel;
         v->pl[0].pluck = v->pl[1].pluck = 1;   /* (a string plucked, a resonator struck, at every note) */
         v->rs[0].strike = v->rs[1].strike = 1;
+        v->ms[0].hit = v->ms[1].hit = 1;   /* (E-PIANO's strike: its time from 0, its velocity kept) */
+        v->ms[0].nz = v->ms[1].nz = vel;
         v->rnd = noise();
         v->press = 0.0f;
         v->ch = start_ch;
@@ -448,6 +738,10 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
             for (e = 0; e < NENV; e++)
                 v->env[e].lvl = 0.0f;
             v->amp_prev = 0.0f;
+            for (e = 0; e < 8; e++) {    /* (the supersaw's saws start anywhere) */
+                v->ms[0].ph[e] = wrap1(noise());
+                v->ms[1].ph[e] = wrap1(noise());
+            }
             v->scan_ph[0] = (float)(rng & 1023u) * (1.0f / 1024.0f);
             v->scan_ph[1] = (float)((rng >> 10) & 1023u) * (1.0f / 1024.0f);
             (void)noise();
@@ -1533,6 +1827,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
             int mip1, mip2;
             float ix1 = 0.0f, ix2 = 0.0f, hz1 = 0.0f, hz2 = 0.0f, per[2] = {0}, loss[2] = {0};
             reso_c rc[2];
+            misc_c mc[2];
             int o;
             if (x->env[0].stage == ENV_IDLE)
                 continue;
@@ -1606,6 +1901,8 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                         x->pl[o].pluck = 0;
                         pluck_excite(&x->pl[o], pl_buf[v][o], (int)(per[o] + 0.5f), ep[2], ep[1], 0.4f + 0.6f * x->vel);
                     }
+                } else if (t >= ENG_SAW) {
+                    misc_coefs(&mc[o], &x->ms[o], t, pp, ep);
                 } else if (t == ENG_RESO) {
                     reso_coefs(&rc[o], hz, pp, ep[0], ep[2]);
                     if (x->rs[o].strike) {
@@ -1646,11 +1943,13 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                              ? (t1 == ENG_FM ? fm_op(&x->fmo[0], mutate(x->ph1, m1, ma1, fm1), inc1, rat1, fb1, ix1)
                                 : t1 == ENG_PLUCK ? pluck_run(&x->pl[0], pl_buf[v][0], per[0], p1, loss[0])
                                 : t1 == ENG_RESO ? reso_out(&x->rs[0], &rc[0], eo[0][1])
+                                : t1 >= ENG_SAW ? misc_run(&x->ms[0], &mc[0], t1, inc1)
                                              : wt_read(t1, mip1, p1, mutate(x->ph1, m1, ma1, fm1))) : 0.0f;
                     sb = (l2 > 0.0f || ring > 0.0f || (m1 == MUT_FM && s1 == MSRC_OTHER))
                              ? (t2 == ENG_FM ? fm_op(&x->fmo[1], mutate(x->ph2, m2, ma2, fm2), inc2, rat2, fb2, ix2)
                                 : t2 == ENG_PLUCK ? pluck_run(&x->pl[1], pl_buf[v][1], per[1], p2, loss[1])
                                 : t2 == ENG_RESO ? reso_out(&x->rs[1], &rc[1], eo[1][1])
+                                : t2 >= ENG_SAW ? misc_run(&x->ms[1], &mc[1], t2, inc2)
                                              : wt_read(t2, mip2, p2, mutate(x->ph2, m2, ma2, fm2))) : 0.0f;
                     if (m1 == MUT_FOLD)
                         sa = fold(sa, ma1);
