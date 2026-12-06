@@ -220,3 +220,7 @@ bars ringing, the saws drifting, the drum head rippling with the drum's name, an
 User slots start at preset 208 (USER 1).
 0.12.1: the drums were too hot for the master's soft clip (it distorted them, the kick and congas most); the kit is
 now about 8 dB lower. A drum voice is freed once its drum dies away, even with the key held.
+0.12.2: the kit ran the FM-1 out of time (AUDIO LOAD near 90 %, voices shed). It now renders each drum a block at a
+time, works out its set-up only when something changes, skips the noise and click once they have died away, skips
+the filter when a kit's filter is wide open, and frees a drum's voice at -60 dB. On the host it costs about a
+quarter of what 0.12 did, less than a six-voice supersaw pad.

@@ -646,23 +646,33 @@ const char *eng_drum_name(int d)
 static const float DR_GAIN[NDRUM] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 12.0f, 1.0f, 8.0f, 4.0f, 1.0f, 1.0f,
                                      1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 2.5f, 1.0f};
 static const float HAT_R[6] = {1.0f, 1.483f, 1.800f, 2.546f, 2.630f, 3.897f};   /* (an analogue kit's six) */
+typedef struct { float f, bm, nm, pm, cm, cm3, g, k, namt, click, hum, gain; int key; } kit_c;
 typedef struct {
     float ph[6], be, ne, pe, ce, ic1, ic2, var, lvl, vel;
     int32_t t;
-    uint8_t hit, drum, choke;
+    uint8_t hit, drum, choke, cdrum;
+    float cpos, cep[3];                  /* what its set-up (c) was worked out for */
+    kit_c c;
 } kit_t;
-typedef struct { float f, bm, nm, pm, cm, g, k, namt, click, hum; } kit_c;
 static __attribute__((noinline)) int kit_quiet(kit_t *s, int on)   /* (once a block) its drum died away; tiny values let go */
 {
     if (!on)
         return 1;
-    if (s->hit || s->be > 1e-4f || s->ne > 1e-4f || (s->ce > 1e-4f && s->t > 1000) || s->t < 2000)
+    if (s->hit || s->be > 1e-3f || s->ne > 1e-3f || (s->ce > 1e-3f && s->t > 1000) || s->t < 2000)
         return 0;
     s->be = s->ne = s->pe = s->ce = s->ic1 = s->ic2 = 0.0f;
     return 1;
 }
-static __attribute__((noinline)) void kit_coefs(kit_c *c, const kit_t *s, float pos, const float *ep)
-{
+static __attribute__((noinline)) void kit_prep(kit_t *s, float pos, const float *ep)
+{                                        /* (once a block: worked out again only when something changed) */
+    kit_c *c = &s->c;
+    if (s->cdrum == s->drum + 1u && s->cpos == pos && s->cep[0] == ep[0] && s->cep[1] == ep[1] && s->cep[2] == ep[2])
+        return;
+    s->cdrum = (uint8_t)(s->drum + 1u);
+    s->cpos = pos;
+    s->cep[0] = ep[0];
+    s->cep[1] = ep[1];
+    s->cep[2] = ep[2];
     const drum_t *d = &DRUMS[s->drum % NDRUM];
     float tune = fm_exp2f((pos - 0.5f) * 2.0f), ds = fm_exp2f((ep[0] - 0.5f) * 4.0f), snap = ep[1] * 2.0f;
     c->f = d->f0 * tune;
@@ -675,13 +685,16 @@ static __attribute__((noinline)) void kit_coefs(kit_c *c, const kit_t *s, float 
     c->namt = d->namt * (d->type == DR_TONE ? snap : 0.5f + 0.5f * snap);
     c->click = d->click * snap;
     c->hum = ep[2];
+    c->cm3 = fm_exp2f(-9.97f / (0.012f * WEFT_SR));
+    c->gain = DR_GAIN[s->drum % NDRUM] * 0.32f;   /* (0.12.1: under the master's soft clip) */
 }
-static __attribute__((noinline)) float kit_run(kit_t *s, const kit_c *c)   /* (one copy: the voice loop's code
-                                                                                * stays the size it was, for the cache) */
-{
+static __attribute__((noinline)) void kit_block(kit_t *s, float *o, int m)
+{                                        /* a sub-block of the drum at once; each part only while it is heard */
+    const kit_c *c = &s->c;
     const drum_t *d = &DRUMS[s->drum % NDRUM];
-    float out = 0.0f, n, bp, lp, hp;
-    int k;
+    float bp, lp, hp, g = s->lvl * c->gain;
+    int i, k;
+    svf_t f1;
     if (s->hit) {
         s->hit = 0;
         s->choke = 0;
@@ -691,78 +704,113 @@ static __attribute__((noinline)) float kit_run(kit_t *s, const kit_c *c)   /* (o
             s->ph[k] = 0.0f;
         s->var = fm_exp2f(noise() * c->hum * 0.08f);
         s->lvl = 1.0f - c->hum * 0.35f * fm_fabsf(noise());
+        g = s->lvl * c->gain;
     }
-    if (s->choke) {
-        s->be *= 0.995f;
-        s->ne *= 0.995f;
-    }
-    n = noise();
-    switch (d->type) {
-    case DR_TONE: {
-        float f = c->f * s->var * (1.0f + d->pamt * s->pe), inc = fm_minf(f * INV_SR, 0.45f);
-        s->ph[0] = wrap1(s->ph[0] + inc);
-        s->ph[1] = wrap1(s->ph[1] + fm_minf(inc * d->ratio, 0.45f));
-        out = (fm_sinf(6.2831853f * s->ph[0]) + d->b2 * fm_sinf(6.2831853f * s->ph[1])) * s->be;
-        {
-            svf_t f1 = {s->ic1, s->ic2};
-            svf(&f1, c->g, c->k, n, &lp, &bp, &hp);
-            s->ic1 = f1.ic1;
-            s->ic2 = f1.ic2;
+    f1.ic1 = s->ic1;
+    f1.ic2 = s->ic2;
+    {
+        float bm = s->choke ? c->bm * 0.995f : c->bm, nm = s->choke ? c->nm * 0.995f : c->nm;
+        switch (d->type) {
+        case DR_TONE: {
+            float be = s->be, ne = s->ne, pe = s->pe, ce = s->ce, f0 = c->f * s->var * INV_SR, pa = d->pamt;
+            float b2 = d->b2, rt = d->ratio, na = c->namt * (0.5f + 0.5f * s->vel), cl = c->click;
+            float p0 = s->ph[0], p1 = s->ph[1];
+            int noisy = ne * na > 1e-4f || ce * cl > 1e-4f, body = be > 1e-5f;
+            for (i = 0; i < m; i++) {
+                float y = 0.0f;
+                if (body) {
+                    float inc = fm_minf(f0 * (1.0f + pa * pe), 0.45f);
+                    p0 += inc;
+                    p0 -= p0 >= 1.0f ? 1.0f : 0.0f;
+                    y = fm_sinf(6.2831853f * p0);
+                    if (b2 > 0.0f) {
+                        p1 += fm_minf(inc * rt, 0.45f);
+                        p1 -= p1 >= 1.0f ? 1.0f : 0.0f;
+                        y += b2 * fm_sinf(6.2831853f * p1);
+                    }
+                    y *= be;
+                    be *= bm;
+                    pe *= c->pm;
+                }
+                if (noisy) {
+                    float n = noise();
+                    svf(&f1, c->g, c->k, n, &lp, &bp, &hp);
+                    y += bp * ne * na + n * ce * cl;
+                    ne *= nm;
+                    ce *= c->cm;
+                }
+                o[i] = y * g;
+            }
+            s->be = be;
+            s->ne = ne;
+            s->pe = pe;
+            s->ce = ce;
+            s->ph[0] = p0;
+            s->ph[1] = p1;
+            break;
         }
-        out += bp * s->ne * c->namt * (0.5f + 0.5f * s->vel) + n * s->ce * c->click;
-        s->pe *= c->pm;
-        break;
-    }
-    case DR_METAL:
-    case DR_BELL: {
-        float sq = 0.0f, f = c->f * s->var * INV_SR;
-        int nk = d->type == DR_BELL ? 2 : 6;
-        for (k = 0; k < nk; k++) {
-            float r = d->type == DR_BELL ? (k ? d->ratio : 1.0f) : HAT_R[k];
-            s->ph[k] = wrap1(s->ph[k] + fm_minf(f * r, 0.45f));
-            sq += s->ph[k] < 0.5f ? 1.0f : -1.0f;
+        case DR_METAL:
+        case DR_BELL: {
+            float be = s->be, ne = s->ne, f = c->f * s->var * INV_SR, na = c->namt, r[6], sc;
+            int nk = d->type == DR_BELL ? 2 : 6, bell = d->type == DR_BELL;
+            for (k = 0; k < nk; k++)
+                r[k] = fm_minf(f * (bell ? (k ? d->ratio : 1.0f) : HAT_R[k]), 0.45f);
+            sc = bell ? 0.5f : 1.0f / 6.0f;
+            for (i = 0; i < m; i++) {
+                float sq = 0.0f;
+                for (k = 0; k < nk; k++) {
+                    float p = s->ph[k] + r[k];
+                    p -= p >= 1.0f ? 1.0f : 0.0f;
+                    s->ph[k] = p;
+                    sq += p < 0.5f ? 1.0f : -1.0f;
+                }
+                svf(&f1, c->g, c->k, sq * sc * be + noise() * ne * na, &lp, &bp, &hp);
+                o[i] = (bell ? bp * 2.0f : hp) * g;
+                be *= bm;
+                ne *= nm;
+            }
+            s->be = be;
+            s->ne = ne;
+            break;
         }
-        sq *= d->type == DR_BELL ? 0.5f : 1.0f / 6.0f;
-        {
-            svf_t f1 = {s->ic1, s->ic2};
-            svf(&f1, c->g, c->k, sq * s->be + n * s->ne * c->namt, &lp, &bp, &hp);
-            s->ic1 = f1.ic1;
-            s->ic2 = f1.ic2;
+        case DR_CLAP: {
+            int sp = (int)(0.011f * WEFT_SR);
+            float ne = s->ne, ce = s->ce, cm = c->cm3;
+            for (i = 0; i < m; i++) {
+                if (s->t < 3 * sp && s->t % sp == 0)
+                    ce = 1.0f;
+                svf(&f1, c->g, c->k, noise(), &lp, &bp, &hp);
+                o[i] = bp * c->namt * (ce * 1.3f + (s->t >= 2 * sp ? ne : 0.0f)) * 1.6f * g;
+                ce *= cm;
+                ne *= nm;
+                s->t++;
+            }
+            s->ne = ne;
+            s->ce = ce;
+            break;
         }
-        out = d->type == DR_BELL ? bp * 2.0f : hp;
-        break;
-    }
-    case DR_CLAP: {
-        int sp = (int)(0.011f * WEFT_SR);
-        if (s->t < 3 * sp && s->t % sp == 0)
-            s->ce = 1.0f;
-        {
-            svf_t f1 = {s->ic1, s->ic2};
-            svf(&f1, c->g, c->k, n, &lp, &bp, &hp);
-            s->ic1 = f1.ic1;
-            s->ic2 = f1.ic2;
+        default: {                       /* SHAKE */
+            float ne = s->ne, ce = s->ce;
+            for (i = 0; i < m; i++) {
+                svf(&f1, c->g, c->k, noise(), &lp, &bp, &hp);
+                o[i] = bp * c->namt * ne * (1.0f - ce) * 1.6f * g;
+                ne *= nm;
+                ce *= c->cm;
+            }
+            s->ne = ne;
+            s->ce = ce;
+            break;
         }
-        out = bp * c->namt * (s->ce * 1.3f + (s->t >= 2 * sp ? s->ne : 0.0f)) * 1.6f;
-        s->ce *= fm_exp2f(-9.97f / (0.012f * WEFT_SR));
-        break;
-    }
-    default: {                               /* SHAKE */
-        {
-            svf_t f1 = {s->ic1, s->ic2};
-            svf(&f1, c->g, c->k, n, &lp, &bp, &hp);
-            s->ic1 = f1.ic1;
-            s->ic2 = f1.ic2;
         }
-        out = bp * c->namt * s->ne * (1.0f - s->ce) * 1.6f;
-        break;
+        if (s->choke) {
+            s->be *= 0.9f;               /* (a choked one: gone within a few blocks) */
+            s->ne *= 0.9f;
+        }
     }
-    }
-    s->be *= c->bm;
-    s->ne *= c->nm;
+    s->ic1 = f1.ic1;
+    s->ic2 = f1.ic2;
     if (d->type != DR_CLAP)
-        s->ce *= c->cm;
-    s->t++;
-    return out * s->lvl * DR_GAIN[s->drum % NDRUM] * 0.32f;   /* (0.12.1: under the master's soft clip) */
+        s->t += m;
 }
 
 /* ---------------------------------------------------------- envelopes --- */
@@ -1939,8 +1987,8 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     float o1_ratio, o2_ratio, o3_ratio, lvl1, lvl2, lvl3, lvln, ring, drive, drive_n, ncol, spread_pan;
     float f1_cut, f1_k, f1_env, f1_key, f1_lfo, f1_vel, f2_cut, f2_k, f2_env, f2_key, amp_lvl, amp_vel;
     float glide_c, bend_range, drift_amt, tune;
-    float m1_amt, m2_amt, pos1, pos2, scan1, scan2, rat1, rat2, fb1, fb2, eo[2][3];
-    int t1, t2, m1, m2, s1, s2, w3, f1t, f2t, route, trans;
+    float m1_amt, m2_amt, pos1, pos2, scan1, scan2, rat1, rat2, fb1, fb2, eo[2][3], kb[2][SUB];
+    int t1, t2, m1, m2, s1, s2, w3, f1t, f2t, route, trans, f1_open;
     fxc_t fxc;
     take_queue();
     weft_view.since += (float)n * INV_SR;
@@ -2027,7 +2075,6 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
             float ix1 = 0.0f, ix2 = 0.0f, hz1 = 0.0f, hz2 = 0.0f, per[2] = {0}, loss[2] = {0};
             reso_c rc[2];
             misc_c mc[2];
-            kit_c kc[2];
             int o;
             if (x->env[0].stage == ENV_IDLE)
                 continue;
@@ -2102,7 +2149,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                         pluck_excite(&x->pl[o], pl_buf[v][o], (int)(per[o] + 0.5f), ep[2], ep[1], 0.4f + 0.6f * x->vel);
                     }
                 } else if (t == ENG_KIT) {
-                    kit_coefs(&kc[o], &x->kt[o], pp, ep);
+                    kit_prep(&x->kt[o], pp, ep);
                 } else if (t >= ENG_SAW) {
                     misc_coefs(&mc[o], &x->ms[o], t, pp, ep);
                 } else if (t == ENG_RESO) {
@@ -2120,6 +2167,9 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
             oct = f1_cut + f1_env * x->env[1].lvl + f1_key * (pitch - 60.0f) + f1_lfo * lfo_out[0] + f1_vel * (x->vel - 1.0f)
                   + md[D_CUT1] * 5.0f;
             g1 = g_of(20.0f * fm_exp2f(oct));
+            f1_open = (t1 == ENG_KIT || t2 == ENG_KIT) && (f1t == F1_LP12 || f1t == F1_LP24) && oct > 9.7f;
+            if (f1_open)
+                x->f1a = x->f1b = (svf_t){0.0f, 0.0f};
             {
                 float k1 = fm_clampf(f1_k - md[D_RES1] * 1.5f, 0.04f, 2.0f);
                 oct = f2_cut + f2_env * x->env[1].lvl + f2_key * (pitch - 60.0f) + md[D_CUT2] * 5.0f;
@@ -2133,6 +2183,10 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                 l1 = fm_clampf(lvl1 + md[D_MIX1], 0.0f, 1.0f);
                 l2 = fm_clampf(lvl2 + md[D_MIX2], 0.0f, 1.0f);
                 l3 = fm_clampf(lvl3 + md[D_MIX3], 0.0f, 1.0f);
+                if (t1 == ENG_KIT)               /* DRUM KIT: its sub-block at once */
+                    kit_block(&x->kt[0], kb[0], (int)m);
+                if (t2 == ENG_KIT)
+                    kit_block(&x->kt[1], kb[1], (int)m);
                 for (i = j; i < j + m; i++) {
                     float sa, sb, sc, s, lp, bp, hp, y, y2, fm1, fm2;
                     x->ph1 = wrap1(x->ph1 + inc1);
@@ -2145,14 +2199,14 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                              ? (t1 == ENG_FM ? fm_op(&x->fmo[0], mutate(x->ph1, m1, ma1, fm1), inc1, rat1, fb1, ix1)
                                 : t1 == ENG_PLUCK ? pluck_run(&x->pl[0], pl_buf[v][0], per[0], p1, loss[0])
                                 : t1 == ENG_RESO ? reso_out(&x->rs[0], &rc[0], eo[0][1])
-                                : t1 == ENG_KIT ? kit_run(&x->kt[0], &kc[0])
+                                : t1 == ENG_KIT ? kb[0][i - j]
                                 : t1 >= ENG_SAW ? misc_run(&x->ms[0], &mc[0], t1, inc1)
                                              : wt_read(t1, mip1, p1, mutate(x->ph1, m1, ma1, fm1))) : 0.0f;
                     sb = (l2 > 0.0f || ring > 0.0f || (m1 == MUT_FM && s1 == MSRC_OTHER))
                              ? (t2 == ENG_FM ? fm_op(&x->fmo[1], mutate(x->ph2, m2, ma2, fm2), inc2, rat2, fb2, ix2)
                                 : t2 == ENG_PLUCK ? pluck_run(&x->pl[1], pl_buf[v][1], per[1], p2, loss[1])
                                 : t2 == ENG_RESO ? reso_out(&x->rs[1], &rc[1], eo[1][1])
-                                : t2 == ENG_KIT ? kit_run(&x->kt[1], &kc[1])
+                                : t2 == ENG_KIT ? kb[1][i - j]
                                 : t2 >= ENG_SAW ? misc_run(&x->ms[1], &mc[1], t2, inc2)
                                              : wt_read(t2, mip2, p2, mutate(x->ph2, m2, ma2, fm2))) : 0.0f;
                     if (m1 == MUT_FOLD)
@@ -2169,7 +2223,9 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                     }
                     if (drive > 1.01f)
                         s = fm_tanhf(s * drive) * drive_n;
-                    if (f1t == F1_LADDER) {
+                    if (f1_open) {           /* (a drum kit through a filter wide open: straight through) */
+                        y = s;
+                    } else if (f1t == F1_LADDER) {
                         lp = bp = hp = 0.0f;
                         y = ladder(&x->f1a, &x->f1b, g1, (2.0f - k1) * 2.0f, s);
                     } else {
