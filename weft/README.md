@@ -1,0 +1,226 @@
+# Chapmania (working name Weft)
+
+A module-page synth firmware for the 1st Gen M-VAVE FM-1, built on [fm1-base](https://github.com/charlesvestal/fm1-base)
+with Loom's wavetables, mutators (warps), filter and effects. The sound is laid out as modules. Pick one with a pad on
+a controller (or a button on the FM-1) and its eight values follow on the controller's eight encoders, laid out on the
+screen in the same 2 x 4 grid as the encoders.
+
+**Status: 0.5.** Runs on Dan's FM-1 (0.2.3 on, 2026-12-05), in the host simulator and in the browser emulator.
+
+## Modules (16 pads)
+
+| Pad | Module | Pages | Values |
+| --- | --- | --- | --- |
+| 1 | OSC 1 | 1 | table, position, scan, semi, fine, mutate mode, mutate amount, level |
+| 2 | OSC 2 | 1 | the same for oscillator 2 |
+| 3 | OSC 3 | 1 | wave (sine, tri, saw, square), semi, fine, level, noise, noise colour, ring |
+| 4 | MUTATE | 2 | mode (sync, bend, PWM, mirror, FM, fold, crush), amount, FM source, level, and the oscillator's table, position, scan, fine |
+| 5 | MIXER | 1 | osc 1, osc 2, osc 3, noise, ring, drive, stereo spread, filter route |
+| 6 | FILTER | 2 | filter 1: type (LP12, LP24, BP, HP, notch, LADDER: a four-pole transistor-style low pass that saturates and sings at full resonance), cutoff, res, drive, env amount, key track, LFO 1 amount, velocity; filter 2: type (off, LP, BP, HP), cutoff, res, route (series or parallel), env amount, key track |
+| 7 | AMP | 1 | level, velocity, pan, spread, and ENV 1's attack, decay, sustain, release |
+| 8 | ARP | 2 | on, mode, division, octaves, gate, tempo, latch, swing; ARP 2: ratchet (1-4x), chance, length (free or 1-16 steps), velocity (played, fixed, accent, rise, random) |
+| 9 | ENV | 4 | delay, attack, hold, decay, sustain, release, destination, amount. ENV 1 is the amp's, ENV 2 the filters' |
+| 10 | LFO | 4 | shape (sine, tri, saw up, saw down, square, S+H, drift), rate, delay, fade in, key sync, phase, destination, depth |
+| 11 | MATRIX | 4 | 8 slots, two a page: source, destination, amount, via |
+| 12 | MACROS | 1 | macros 1-8 (matrix sources) |
+| 13 | FX | 4 | FX 1: chorus (mix, rate, depth, mode: chorus, ensemble, flanger, vibrato), phaser (mix, rate, depth, feedback); FX 2: delay (mix, time, feedback, tone, mode: ping, stereo, mono), tape (wow, flutter, saturate); FX 3: reverb (mix, size, tone, mod, freeze, shimmer, pre-delay, low cut); FX 4: lo-fi (bits, decimate), width, EQ (low, mid, mid freq, high) |
+| 14 | VOICE | 1 | mode (poly, mono, legato), glide, bend range, drift, voices (1-8), transpose, tune, and the audio load |
+| 15 | PAGE < | | the page before |
+| 16 | PAGE > | | the page after |
+
+Tap a pad to go to its module; tap it again for the module's next page (ENV 1 > 2 > 3 > 4). Besides the matrix,
+ENV 1-4 and LFO 1-4 each have one destination and amount of their own (pitch, osc pitch, wavetable position, mutate
+amount, cutoff 1 and 2, res, noise, level, pan). The mod wheel (CC 1) deepens LFO 1.
+
+## The Launchkey (MIDI)
+
+| Channel | What | Job |
+| --- | --- | --- |
+| 15 | notes 36-43 | top row of pads: OSC 1, OSC 2, OSC 3, MUTATE, MIXER, FILTER, AMP, ARP |
+| 15 | notes 44-51 | bottom row: ENV, LFO, MATRIX, MACROS, FX, VOICE, PAGE <, PAGE > |
+| 15 | CC 21-28 | encoders 1-8: the page's eight values. Relative (64 = no change) or absolute (0-127): Weft tells them apart |
+| any other | notes, bend, CC 1, CC 64 | play, pitch bend (VOICE's range), LFO 1 depth, sustain |
+| any | program change | preset 1-32 (16 factory, 16 user) |
+
+Weft sends the pads' colours back on channel 15 (the module shown bright, the others dim, by family), as note-ons on
+the pads' notes. They reach the Launchkey only through a computer or a USB MIDI host box. The custom mode file for
+Novation Components is in `docs/launchkey/`.
+
+## The FM-1's own panel
+
+| Control | Job |
+| --- | --- |
+| HOME | OSC 1 > 2 > 3 |
+| EDIT | MUTATE 1 > 2 |
+| GLO | MIXER |
+| SEL | FILTER 1 > 2 |
+| REC | AMP |
+| ARP | ARP > ARP 2 |
+| ENV, LFO | ENV 1-4, LFO 1-4 |
+| FX | FX 1 > 2 > 3 > 4 |
+| SELECT | every page in turn (MATRIX, MACROS and VOICE too) |
+| SEQ | K1-K4 turn the top row or the bottom row of the grid (the row lit on screen) |
+| K1-K4 | that row's four values |
+| ALGO | filter 1's cutoff, from any page |
+| PRESET | the presets |
+| PLAY | the arpeggiator on and off |
+| SAVE | tap: keep the sound. Hold SAVE and press white key 1-16: store it as USER 1-16 |
+| OCT- / OCT+ | octave |
+
+## Building
+
+From the repository's root:
+
+    python3 fm1-base/tools/build.py weft --host     # the simulator
+    weft/build/host/chapmania_host weft/tests/basic.txt weft/build/host
+    python3 fm1-base/tools/build.py weft --web      # the browser emulator (needs emcc), with Web MIDI
+    python3 fm1-base/tools/build.py weft            # the FM-1 package: weft/build/weft.fwsc
+
+Weft keeps its settings at 0xC0000-0xC5FFF, apart from Loom's (0xD0000-0xDBFFF), so going between the two keeps both.
+Before flashing anything, back up the whole flash with [M-Flasher](https://github.com/jvitkauskas/m-flasher).
+
+## Licence
+
+MPL-2.0, as Loom, fm1-base and felucca-bsp.
+
+## Arpeggiator modes
+
+UP, DOWN, UP DOWN (ends once), ORDER (as played), RANDOM, CHORD, DOWN UP, UP DOWN+ (ends twice), REV ORDER, WALK (a
+random step up or down), SHUFFLE (each note once a round, new order each round), CONVERGE (outside in), DIVERGE (inside
+out), PINKY (alternates with the top note), THUMB (alternates with the bottom note), SKIP (1 3 2 4 ...), CRAWL (1 2 3, 2 3
+4, ...), OCT ECHO (each note then its octave), BASS CHORD (the lowest note, then the rest as a chord), RAND OCT (up, each
+note in a random octave), STRUM (the chord rolled upward), SPIRAL (up, each round starting one note higher).
+
+Saves from Weft 0.1 still load in 0.2: the new values take their defaults.
+
+## Encoder bank 2 (the FM-1's own knobs)
+
+Channel 15, CC 52 to 59, relative or absolute like bank 1:
+
+| Encoder | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Does | PRESET | ALGO (filter 1 cutoff) | SELECT (pages) | filter 1 resonance | tempo | arp mode | reverb mix | delay mix |
+
+MIDI start or continue turns the arpeggiator on, stop turns it off (any channel).
+
+## Presets
+
+PRESET (or encoder bank 2's first encoder) steps through 160 sounds: Loom's 128 first, in its 8 banks of 16 (PADS 1-4,
+KEYS, BELLS, LEADS, DRONES), then Weft's own 16, then the 16 user slots. Program change 0-127 picks Loom's sounds by
+the same numbers as in Loom. The Loom sounds are converted by `weft/tools/loom_presets.py` from `tools/presets.py`
+(run it from the repository's root after changing Loom's sounds); they set the delay's tempo to 120 BPM, as in Loom.
+
+## Startup and battery
+
+At power-on (about 7 s; any key, button or pad skips it) eight threads weave in and braid together, the sixteen module
+pads light up as on the controller, the name comes up a letter at a time, then the pads chase and it all fades. The battery shows top right: three bars, orange at one, red when empty, blue
+and full on USB power.
+
+## Mod matrix and macros
+
+Eight slots on MATRIX 1-4, two a page. Each slot: SOURCE, DEST, AMOUNT (-64..63) and VIA, a second source that scales
+it (for example LFO 1 to CUTOFF 1 via MOD WHEEL: the wheel brings the wobble in).
+
+Sources: LFO 1-4, ENV 1-4, VELOCITY, KEY (the note, centred on middle C), MOD WHEEL, PRESSURE (channel or key
+aftertouch), BEND, RANDOM (one value a note), MACRO 1-8. Destinations: pitch, oscillator 1 and 2 pitch, wavetable
+positions, mutate 1 and 2, cutoff 1 and 2, resonance, noise, level, pan, oscillator 1-3 levels, and the reverb's and the
+delay's mix (these two follow the LFOs, the wheel, pressure, bend and the macros, not a single note's sources).
+
+MACROS: eight knobs, 0-127, that do nothing until a matrix slot uses them as its source; a macro can drive several
+slots at once.
+
+## Visuals
+
+Tap VOICE twice for VISUALS: the whole screen under the header shows the sound, 30 frames a second. Encoder 1 picks
+the visual: SCOPE (the wave, steadied, with fading traces), ORBIT (the wave against itself a moment later: loops and
+knots that turn), SPECTRUM (48 bands, mirrored, with falling peaks), RINGS (a ring for each note or arp step,
+spreading out), WEAVE (eight threads swung by the LFOs and envelopes), STARS (a starfield the sound speeds up).
+Encoder 2 COLOUR (0: the modules' colours, else a hue), 3 GAIN, 4 SPEED. Changing preset leaves them as they are.
+
+## MPE (0.7)
+
+VOICE pad three times opens the MPE page. MPE ON makes MIDI channels 2 to 1+MEMBERS (MEMBERS 1-13, so
+channels 2-14) member channels: each note there has its own pitch bend (NOTE BEND, in semitones, default 48),
+pressure (channel pressure or poly AT) and slide (CC 74). Channel 1 stays the master channel (bend, wheel,
+sustain, pressure for every note); channel 15 stays the Launchkey's. In the matrix, PRESSURE and SLIDE read
+the note's own values; PRESS TO / SLIDE TO give each a quick route of its own (defaults: cutoff 1, OSC 1
+position). The MPE set-up is kept across presets, like the visuals; the two routes are saved with the sound.
+Outside MPE, CC 74 on any keyboard channel is the slide for every note.
+
+## FM engine and 16 more presets (0.9)
+
+Oscillators 1 and 2 have a TABLE past the 16 wavetables: FM. A sine modulator (its own FEEDBACK) bends a sine
+carrier; POSITION is the FM index, so everything that moves POSITION (SCAN, LFOs, envelopes, the matrix, MPE
+pressure) moves the brightness. Press the OSC pad again for OSC 1 FM / OSC 2 FM: RATIO (0.5 to 13, with 1.41,
+2.76 and 5.4 for bells) and FEEDBACK. The index is held down where its sidebands would pass ~18 kHz.
+The wavetables are now stored packed (each darker copy only as long as its harmonics need,
+tools/pack_wt.py -> wt_packed.h): the same sound in about 200 KB less flash.
+Chapmania 17-32 are new presets for FM and the ladder: FM E-PIANO, FM GLASS PAD, DEEP BELLS, LADDER DRIFT,
+LADDER BLOOM, FM DRONE, PRESSURE GLASS (MPE), FM CHOIR, BREATH FLUTE, METAL RAIN, MACRO MORPH, SOFT ACID,
+TINE STACK, SLOW BLOOM, NIGHT KEYS, VAPOR VOX. Page numbers after OSC 1 move up by one or two.
+
+## STRING, RESONATOR, 64 user slots (0.10)
+
+Two more engines on OSC 1 / OSC 2's TABLE, after FM; the OSC pad's second page (OSC n ENGINE) shows each one's own
+three. STRING: a plucked string (Karplus-Strong): POSITION how bright it stays, DECAY, PICK (where it is plucked),
+TONE (the pick's brightness). RESONATOR: noise struck or blown through four tuned partials: POSITION morphs the
+tuning (string, wood bar, handpan, bell, glass), DECAY, EXCITE (a strike .. a bow or breath), BRIGHT.
+64 user slots (USER 1-64): SAVE + white key stores into the 16 of the user bank you are on (USER 1-16 from any
+other preset). They live in five store objects at 0xC2000-0xCBFFF; 0.9's 16 move over on the first start.
+Chapmania 33-48: NYLON DUSK, HARP LIGHT, KOTO RAIN, DULCIMER DRIFT, SOFT MARIMBA, HANDPAN DREAM, TEMPLE BELLS,
+GLASS HARMONICS, BOWED METAL, BREATH PIPES, KALIMBA, STRING AND GLASS, PLUCK CASCADE, BELL RAIN, BOWED STRINGS,
+PRESSURE PANS.
+
+## Seven more engines and 16 more presets (0.11)
+
+TABLE now runs on past RESONATOR. Each engine's three own controls are on OSC n ENGINE; turning TABLE to an engine
+sets them to a sensible start.
+
+| Engine | POSITION | Controls |
+| --- | --- | --- |
+| SUPERSAW | detune (7 saws) | MIX (centre vs sides), SUB, DRIFT |
+| PHASE | how far the phase is bent | SHAPE (saw, square, pulse, reso saw, reso tri), FOLD, SUB |
+| CHIP | pulse width (12.5, 25, 50, 75 %) | BITS, ARP (off, octave, major, minor), NOISE |
+| CHORD | which chord (octaves, fifths, sus4, major, minor, maj7, min7, add9, open 9, cluster) | WAVE (sine to saw), SPREAD (voicing), DETUNE |
+| E-PIANO | hardness of the hammer | TINE, BARK (velocity bite), DECAY |
+| ADDITIVE | brightness (8 partials) | ODD/EVEN, STRETCH, SHIMMER |
+| FORMANT | the vowel (a, e, i, o, u) | BREATH, SIZE, SOFT |
+
+Chapmania 49-64: DREAM SAWS, SAW CATHEDRAL, CZ BRASS, RESO SWEEP, FOLD GLASS, 8-BIT LULLABY, CHIP ARPS, CHORD MEMORY,
+MINOR NINES PAD, TINE PIANO, DUSTY RHODES, ORGAN DRAWBARS, HOLLOW SHIMMER, HAZE CHOIR, SOFT MONO BASS, WOODEN MALLETS.
+User slots now start at preset 192 (USER 1); saved user sounds keep their slot.
+
+## DRUM KIT, odd noises, moving pictures (0.12, 0.12.1)
+
+DRUM KIT is the last TABLE value. The key picks the drum, 24 over two octaves, repeating every two octaves:
+
+| Key | C3-B3 (electronic kit) | C4-B4 (hand drums) |
+| --- | --- | --- |
+| C | KICK | DJEMBE BASS |
+| C# | RIM | DJEMBE SLAP |
+| D | SNARE | DJEMBE TONE |
+| D# | CLAP | CONGA SLAP |
+| E | LOW TOM | CONGA LOW |
+| F | MID TOM | CONGA HIGH |
+| F# | CLOSED HAT (cuts the open hat) | BONGO LOW |
+| G | HIGH TOM | BONGO HIGH |
+| G# | OPEN HAT | TABLA NA |
+| A | RIDE | TABLA GE (its pitch rises) |
+| A# | COWBELL | SHAKER |
+| B | SUB BOOM | UDU |
+
+POSITION tunes the whole kit (+-12 semitones, shown as ST), DECAY stretches or shortens every drum, SNAP sets the
+noise and click, HUMAN varies each hit's tuning and level a little. All synthesised, no samples.
+Chapmania 65-72: 909 KIT, HAND DRUMS, DEEP ROOM KIT, LOFI BEATS, DUB PERCUSSION, DRUM CIRCLE (hold some hand drums:
+the arpeggiator plays them at random, latched), TABLA DREAMS, GHOST KIT. 73-80, odd noises and foley: RAIN ON GLASS,
+RADIO STATIC, ALIEN CHATTER, CREAKING HULL (play low), BOWED SCRAP, HOLLOW WIND, BROKEN MACHINE, BUBBLE STREAM
+(RAIN, MACHINE and BUBBLE run the arpeggiator latched: hold a chord).
+Every engine now draws its own moving picture on the OSC pages (the FM modulator circling, the string shaking, the
+bars ringing, the saws drifting, the drum head rippling with the drum's name, and so on).
+User slots start at preset 208 (USER 1).
+0.12.1: the drums were too hot for the master's soft clip (it distorted them, the kick and congas most); the kit is
+now about 8 dB lower. A drum voice is freed once its drum dies away, even with the key held.
+0.12.2: the kit ran the FM-1 out of time (AUDIO LOAD near 90 %, voices shed). It now renders each drum a block at a
+time, works out its set-up only when something changes, skips the noise and click once they have died away, skips
+the filter when a kit's filter is wide open, and frees a drum's voice at -60 dB. On the host it costs about a
+quarter of what 0.12 did, less than a six-voice supersaw pad.

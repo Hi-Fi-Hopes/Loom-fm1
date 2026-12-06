@@ -1,0 +1,300 @@
+# Weft in the host simulator, from the repository's root:
+#   python3 fm1-base/tools/build.py weft --host && weft/build/host/weft_host weft/tests/basic.txt weft/build/host
+wait 900
+shot boot.png
+expect page 0
+# a key plays
+wav keys.wav
+key 7 down 100
+wait 300
+expect voices 1
+shot osc1.png
+key 7 up
+wait 600
+# the controller's pads (channel 15, notes 36..51): FILTER (pad 6, note 41)
+midi 9E 29 7F
+wait 20
+midi 8E 29 00
+wait 30
+expect page 8
+# encoder 1 (CC 21), relative: two of the controller's steps make one (TYPE is a short list)
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 30
+expect f1type 1
+# encoder 2 (CC 22): cutoff down, turned fast (10 a message, doubled)
+midi BE 16 36
+wait 30
+expect cutoff 60
+shot filter1.png
+# the same pad again: FILTER 2
+midi 9E 29 7F
+wait 20
+midi 8E 29 00
+wait 30
+expect page 9
+# PAGE > (pad 16, note 51): AMP
+midi 9E 33 7F
+wait 20
+midi 8E 33 00
+wait 30
+expect page 10
+# ENV (pad 9, note 44) three times: ENV 3
+midi 9E 2C 7F
+midi 8E 2C 00
+wait 20
+midi 9E 2C 7F
+midi 8E 2C 00
+wait 20
+midi 9E 2C 7F
+midi 8E 2C 00
+wait 30
+expect page 15
+shot env3.png
+# an absolute encoder: encoder 3 (CC 23) sends 100, then 110: +10 (ENV 3's HOLD, 0 -> 10)
+midi BE 17 64
+wait 20
+midi BE 17 6E
+wait 30
+expect p61 20
+# the panel: FX three times is FX 3 (the reverb), SEQ swaps K1..K4 to the bottom row
+tap FX
+wait 30
+expect page 26
+tap FX
+wait 30
+expect page 27
+tap FX
+wait 30
+expect page 28
+tap SEQ
+wait 30
+expect row 1
+# K1 on the bottom row of FX 3: FREEZE on
+turn K1 1
+wait 30
+expect p133 1
+tap SEQ
+wait 30
+expect row 0
+turn K1 -1
+wait 30
+# ALGO is filter 1's cutoff from any page
+turn ALGO 5
+wait 30
+expect cutoff 65
+# the arpeggiator: PLAY switches it on, a chord plays notes one by one
+tap ARP
+wait 30
+expect page 11
+shot arp.png
+tap PLAY
+wait 30
+expect arp 1
+key 7 down 100
+key 11 down 100
+key 14 down 100
+wait 900
+expect held 3
+expect arpstep >3
+shot arp_playing.png
+key 7 up
+key 11 up
+key 14 up
+wait 100
+expect held 0
+tap PLAY
+wait 30
+expect arp 0
+wait 600
+# presets: from Chapmania's INIT (128, nothing saved) PRESET steps on; program change 3 = Loom's BRASS DAWN
+turn PRESET 1
+wait 30
+expect preset 129
+midi CE 03
+wait 30
+expect preset 3
+# the keyboard on channel 1, with LFO 1 on the wheel
+midi 90 3C 64
+wait 200
+expect voices 1
+midi B0 01 7F
+wait 100
+midi 80 3C 00
+wait 50
+# VOICE shows the load
+tap SEL
+wait 30
+midi 9E 31 7F
+midi 8E 31 00
+wait 30
+expect page 30
+shot voice.png
+# SAVE held + white key 1: USER 1
+press SAVE
+key 0 down
+wait 20
+key 0 up
+release SAVE
+wait 30
+expect preset 208
+wavstop
+# pads sent as CCs (a custom mode set to CC): MIXER
+midi BE 28 7F
+wait 20
+midi BE 28 00
+wait 30
+expect page 7
+# encoder bank 2: SELECT (CC 54) two steps = one page on; MIDI start = arp on, stop = off
+midi BE 36 41
+midi BE 36 41
+wait 30
+expect page 8
+midi FA 00 00
+wait 30
+expect arp 1
+midi FC 00 00
+wait 30
+expect arp 0
+# bank 2 ALGO (CC 53): cutoff
+midi BE 35 41
+wait 30
+# the matrix: MATRIX pad (note 46): slot 1 = MACRO 1 > CUTOFF 1, amount +5 (encoder 3 is absolute by now: 110 on)
+midi 9E 2E 7F
+midi 8E 2E 00
+wait 30
+expect page 21
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 17 6F
+wait 20
+midi BE 17 70
+wait 20
+midi BE 17 71
+wait 20
+midi BE 17 72
+wait 20
+midi BE 17 73
+wait 20
+wait 30
+expect p157 15
+expect p158 8
+expect p159 5
+shot matrix.png
+# MACROS (note 47): macro 1 up 10, one detent at a time
+midi 9E 2F 7F
+midi 8E 2F 00
+wait 30
+expect page 25
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+midi BE 15 41
+wait 20
+wait 50
+expect p189 10
+shot macros.png
+# VISUALS: VOICE twice
+midi 9E 31 7F
+midi 8E 31 00
+wait 30
+midi 9E 31 7F
+midi 8E 31 00
+wait 30
+expect page 31
+midi BE 15 41
+midi BE 15 41
+wait 100
+expect p197 2
+shot visuals.png
+# MPE: VOICE a third time; one note on two member channels is two voices, each with its own bend
+midi B0 7B 00
+wait 6000
+expect voices 0
+midi 9E 31 7F
+midi 8E 31 00
+wait 30
+expect page 32
+midi BE 15 41
+midi BE 15 41
+wait 100
+expect p201 1
+midi 91 3C 64
+midi 92 3C 64
+wait 200
+expect voices 2
+midi E1 00 50
+midi D1 60 00
+midi B2 4A 70
+wait 200
+expect voices 2
+shot mpe.png
+midi 81 3C 00
+midi 82 3C 00
+wait 6000
+expect voices 0
+# outside the member channels, notes play as before
+midi 90 3C 64
+wait 200
+expect voices 1
+midi 80 3C 00

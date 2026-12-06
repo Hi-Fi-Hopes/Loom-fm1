@@ -1,0 +1,18 @@
+# Chapmania's build settings (the folder keeps its working name, weft) (fm1-base tools/build.py), from the repository's root:
+#   python3 fm1-base/tools/build.py weft            the FM-1 package: weft/build/chapmania.fwsc
+#   python3 fm1-base/tools/build.py weft --host     the simulator: weft/build/host/chapmania_host
+#   python3 fm1-base/tools/build.py weft --web      the browser emulator: weft/build/emu
+name = "CHAPMANIA"
+id_prefix = "FM-1_48"          # package identity [guess: any prefix not used by another firmware; Loom is FM-1_47]
+usb_manufacturer = "chapmania"
+usb_product = "CHAPMANIA FM-1"
+o2 = ["engine.c"]              # the engine at -O2
+emu = ["midi"]                 # the browser emulator: Web MIDI in and out ("MIDI ports"), so a Launchkey can drive it
+words = "words.tsv"
+tagline = "a module synth"
+repo = "https://github.com/Hi-Fi-Hopes/loom-fm1"
+licence = "MPL-2.0"
+credits = "Built on fm1-base by Charles Vestal and felucca-bsp by Leo Kuroshita. Oscillators, wavetables and effects from Loom."
+author = "Dan"
+description = "A polyphonic wavetable synth laid out as modules: three oscillators, two mutators, a mixer, two filters, four envelopes, four LFOs, an arpeggiator and effects. Pick a module from a controller's pads or the FM-1's buttons and its eight values follow on the encoders."
+tags = ["synth", "ambient", "midi"]
