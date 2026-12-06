@@ -319,6 +319,15 @@ static void misc_coefs(misc_c *c, misc_t *s, int t, float pos, const float *ep, 
         c->sg = 0.2f + 0.6f * ep[0];
         c->sub = ep[1] * 0.8f;
         c->norm = 1.0f / (c->cg + 2.4f * c->sg + c->sub * 0.7f);
+        {                                /* (0.13.4) each saw's step and gain, once a block */
+            float inc = hz * INV_SR;
+            int k;
+            for (k = 0; k < 7; k++) {
+                c->mul[k] = inc * (1.0f + SAW_OFF[k] * c->det);
+                c->amp[k] = k ? c->sg : c->cg;
+            }
+            c->mul[7] = inc * 0.5f;
+        }
         break;
     case ENG_PD:
         c->a = pos;
@@ -494,17 +503,31 @@ static inline void svf(svf_t *f, float g, float k, float x, float *lp, float *bp
 }
 /* a four-pole transistor-style ladder (zero-delay feedback, solved each sample; the drive before it
  * rounds it off): states in the voice's two SVFs, which LADDER leaves free. k 0..~4: 4 sings */
-static inline float ladder(svf_t *a, svf_t *b, float g, float k, float x)
+typedef struct { float G, k, c1, c2, c3, r, g4, inv, out; } ladder_c;   /* (0.13.4) a block's ladder coefficients */
+static inline void ladder_coefs(ladder_c *c, float g, float k)
 {
     float G = g / (1.0f + g), r = 1.0f / (1.0f + g), G2 = G * G;
-    float S = G2 * G * a->ic1 * r + G2 * a->ic2 * r + G * b->ic1 * r + b->ic2 * r;
-    float y4 = (G2 * G2 * x + S) / (1.0f + k * G2 * G2), u, v, y;
+    c->G = G;
+    c->k = k;
+    c->c1 = G2 * G * r;
+    c->c2 = G2 * r;
+    c->c3 = G * r;
+    c->r = r;
+    c->g4 = G2 * G2;
+    c->inv = 1.0f / (1.0f + k * G2 * G2);
+    c->out = 1.25f + 0.5f * k;
+}
+static inline float ladder(svf_t *a, svf_t *b, const ladder_c *c, float x)
+{
+    float G = c->G, k = c->k;
+    float S = c->c1 * a->ic1 + c->c2 * a->ic2 + c->c3 * b->ic1 + c->r * b->ic2;
+    float y4 = (c->g4 * x + S) * c->inv, u, v, y;
     u = fm_tanhf(x - k * y4);           /* the feedback's own saturation */
     v = (u - a->ic1) * G; y = v + a->ic1; a->ic1 = y + v; u = y;
     v = (u - a->ic2) * G; y = v + a->ic2; a->ic2 = y + v; u = y;
     v = (u - b->ic1) * G; y = v + b->ic1; b->ic1 = y + v; u = y;
     v = (u - b->ic2) * G; y = v + b->ic2; b->ic2 = y + v;
-    return y * (1.25f + 0.5f * k);          /* (the bass a high resonance takes, given back) */
+    return y * c->out;                      /* (the bass a high resonance takes, given back) */
 }
 static inline float g_of(float hz) { return fm_tanf(3.14159265f * fm_clampf(hz, 10.0f, 19000.0f) * INV_SR); }
 
@@ -704,6 +727,14 @@ static float mpe_bend[16], mpe_press[16], mpe_slide[16];   /* MPE: each member c
 static uint8_t start_ch, off_ch;         /* the channel of the note being started / let go (MPE; 0 otherwise) */
 static float gmod[ND];                   /* the whole sound's modulation (the effects' mixes), once a sub-block */
 static int nvoice_live = 6;
+/* (0.13.4) the note limit the FM-1's own processor sets (Dan's choice: heavy sounds hold fewer notes rather than
+ * overload): each block's render time is measured; with no voice sounding it gives the fixed part (the effects),
+ * with some the share of a voice; a new note may take a free voice only while the fixed part and one voice more
+ * stay under LD_BUDGET of the time a block has, else it takes the place of the oldest note (a released one first).
+ * The host renders with every voice (its tests are the same each run). */
+#define LD_BUDGET 0.68f
+static float ld_idle = 0.25f, ld_voice = 0.10f;
+static int ld_cap = NVOICE;
 
 static int held_count;                   /* keys down (for the LFOs' key sync and the delay / fade) */
 static float lfo_since;                  /* seconds since the LFOs were last restarted by a key */
@@ -720,12 +751,16 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
     if (mode != VM_POLY) {
         best = 0;
     } else {
+        int sounding = 0;
         for (i = 0; i < n; i++)          /* the same note again: that voice; else a free one; else the oldest */
             if (vc[i].note == note && vc[i].ch == start_ch)
                 goto found;
         for (i = 0; i < n; i++)
-            if (vc[i].env[0].stage == ENV_IDLE)
-                goto found;
+            sounding += vc[i].env[0].stage != ENV_IDLE;
+        if (sounding < ld_cap)           /* (the processor's limit: at it, the oldest gives way) */
+            for (i = 0; i < n; i++)
+                if (vc[i].env[0].stage == ENV_IDLE)
+                    goto found;
         for (i = 0; i < n; i++)          /* (a released voice before a held one) */
             if (vc[i].released && vc[i].age < oldest) {
                 oldest = vc[i].age;
@@ -1391,7 +1426,10 @@ static inline float frac_read(const float *b, uint32_t n, uint32_t w, float d)
         p += (float)n;
     i = (int32_t)p;
     u = p - (float)i;
-    return b[(uint32_t)i % n] + (b[(uint32_t)(i + 1) % n] - b[(uint32_t)i % n]) * u;
+    {                                    /* (0.13.4) i is below 2n: a compare, not a divide */
+        uint32_t i0 = (uint32_t)i >= n ? (uint32_t)i - n : (uint32_t)i, i1 = i0 + 1u >= n ? 0u : i0 + 1u;
+        return b[i0] + (b[i1] - b[i0]) * u;
+    }
 }
 static inline float frac_read16(const int16_t *b, uint32_t n, uint32_t w, float d)   /* n a power of 2 */
 {
@@ -1623,6 +1661,9 @@ int eng_code_ram = 1;                   /* (0.13.3) 1: the per-sample loops from
 
 void eng_render(int32_t *lr, uint32_t n, float gain)
 {
+#ifndef PLAT_HOST
+    uint32_t ld_t0 = plat_ticks24();
+#endif
     uint32_t i, j;
     int v, e;
     float o1_ratio, o2_ratio, o3_ratio, lvl1, lvl2, lvl3, lvln, ring, drive, drive_n, ncol, spread_pan;
@@ -1894,7 +1935,28 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                 weft_view.env[e] = vc[newest].env[e].lvl;
         (eng_code_ram ? PLAT_FAR(fx_block_r) : fx_block_f)(&fxc, lr, j, m, gain);
     }
-    if (!eng_voices())
+    v = eng_voices();
+    if (!v)
         for (e = 0; e < NENV; e++)
             weft_view.env[e] = 0.0f;
+#ifndef PLAT_HOST
+    {                                    /* (0.13.4) this block's share of its time: the note limit */
+        float ld = (float)(plat_ticks24() - ld_t0) * (WEFT_SR / (1000000.0f * (float)PLAT_TICKS_PER_US)) / (float)n;
+        int cap;
+        if (ld < 2.0f) {                 /* (a block held up by something else: not counted) */
+            if (!v) {
+                ld_idle += (ld - ld_idle) * 0.05f;
+            } else {
+                float pv = (ld - ld_idle) / (float)v;
+                if (pv > 0.005f)
+                    ld_voice += (pv - ld_voice) * 0.03f;
+            }
+        }
+        cap = (int)((LD_BUDGET - ld_idle) / ld_voice);
+        ld_cap = cap < 1 ? 1 : cap > NVOICE ? NVOICE : cap;
+        weft_view.cap = (uint8_t)ld_cap;
+    }
+#else
+    weft_view.cap = NVOICE;
+#endif
 }

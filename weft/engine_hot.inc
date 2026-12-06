@@ -9,14 +9,17 @@ static HOT_AT float HOT(misc_run)(misc_t *s, const misc_c *c, int t, float inc)
     float out = 0.0f;
     switch (t) {
     case ENG_SAW:
-        for (k = 0; k < 7; k++) {
-            float dt = inc * (1.0f + SAW_OFF[k] * c->det);
-            s->ph[k] = wrap1(s->ph[k] + dt);
-            out += saw_bl(s->ph[k], dt) * (k ? c->sg : c->cg);
+        for (k = 0; k < 7; k++) {        /* (0.13.4) steps and gains from misc_coefs; the phase stays in 0..1 */
+            float dt = c->mul[k], p = s->ph[k] + dt;
+            p = p >= 1.0f ? p - 1.0f : p;
+            s->ph[k] = p;
+            out += saw_bl(p, dt) * c->amp[k];
         }
         if (c->sub > 0.0f) {
-            s->ph[7] = wrap1(s->ph[7] + inc * 0.5f);
-            out += saw_bl(s->ph[7], inc * 0.5f) * c->sub;
+            float dt = c->mul[7], p = s->ph[7] + dt;
+            p = p >= 1.0f ? p - 1.0f : p;
+            s->ph[7] = p;
+            out += saw_bl(p, dt) * c->sub;
         }
         return out * c->norm;
     case ENG_PD: {
@@ -411,8 +414,10 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
             rv_mod_ph -= 1.0f;
         mod = c->rv_mod * fm_sin_pi(2.0f * rv_mod_ph - 1.0f);
         for (i = 0; i < RV_LINES; i++) {
-            float dd = (float)RV_LEN[i] + (i == 0 ? mod : i == 2 ? -mod : 0.0f);
-            d[i] = frac_read(rv_buf[i], RV_MAXLEN, rv_w, dd);
+            if (i & 1)                   /* (0.13.4) lines 1 and 3 are not modulated: a whole sample back */
+                d[i] = rv_buf[i][rv_w >= RV_LEN[i] ? rv_w - RV_LEN[i] : rv_w + RV_MAXLEN - RV_LEN[i]];
+            else
+                d[i] = frac_read(rv_buf[i], RV_MAXLEN, rv_w, (float)RV_LEN[i] + (i == 0 ? mod : -mod));
             rv_lp[i] += (d[i] - rv_lp[i]) * c->rv_damp;
             d[i] = rv_lp[i] * c->rv_g[i];
             sum += d[i];
@@ -474,7 +479,10 @@ static HOT_AT __attribute__((noinline)) void HOT(voice_block)(vb_t *b, voice_t *
     int v = b->v, s1 = b->s1, s2 = b->s2, w3 = b->w3, m1 = b->m1, m2 = b->m2, t1 = b->t1, t2 = b->t2, mip1 = b->mip1, mip2 = b->mip2, f1_open = b->f1_open, f1t = b->f1t, f2t = b->f2t, route = b->route;
     const float *per = b->per, *loss = b->loss;
     float kb[2][SUB];
+    ladder_c lc;
     uint32_t i;
+    if (f1t == F1_LADDER)                /* (0.13.4) its coefficients once a block */
+        ladder_coefs(&lc, g1, (2.0f - k1) * 2.0f);
             if (t1 == ENG_KIT)               /* DRUM KIT: its sub-block at once */
                 HOT(kit_block)(&x->kt[0], kb[0], (int)m);
             if (t2 == ENG_KIT)
@@ -519,7 +527,7 @@ static HOT_AT __attribute__((noinline)) void HOT(voice_block)(vb_t *b, voice_t *
                     y = s;
                 } else if (f1t == F1_LADDER) {
                     lp = bp = hp = 0.0f;
-                    y = ladder(&x->f1a, &x->f1b, g1, (2.0f - k1) * 2.0f, s);
+                    y = ladder(&x->f1a, &x->f1b, &lc, s);
                 } else {
                 svf(&x->f1a, g1, k1, s, &lp, &bp, &hp);
                 switch (f1t) {

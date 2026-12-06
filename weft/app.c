@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.13.3"
+#define WEFT_VERSION "0.13.4"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -2189,6 +2189,11 @@ static void pic_voice(uint16_t c)
     uint32_t cpu = plat_cpu_pct();
     for (v = 0; v < NVOICE; v++)
         cv_rect(8 + v * 18, 10, 14, 14, v < nv ? c : v < lim ? C_LINE : C_BLACK);
+    if (weft_view.cap < lim) {           /* (0.13.4) the notes this sound can hold on this processor */
+        char lt[12] = "LIMIT ";
+        int_text(weft_view.cap, lt + text_len(lt));
+        cv_text(232 - text_w(&FONT_XS, lt), 10, &FONT_XS, lt, C_GRAY);
+    }
     {                                    /* (0.13.3) steady figures: the average and the peak of the last few seconds */
         uint32_t pk = cpu_peak(), avg = (uint32_t)(cpu_avg + 0.5f);
         char a[40] = "LOAD AVG ";

@@ -121,6 +121,7 @@ typedef struct {
     volatile float env[NENV];            /* the newest voice's envelopes, 0..1 */
     volatile float pos[2];               /* oscillator 1 and 2's positions sounding, 0..1 (modulation included) */
     volatile uint8_t arp_step;           /* bumped at each arpeggiated note */
+    volatile uint8_t cap;                /* (0.13.4) the note limit the processor allows now */
     volatile uint8_t shed;               /* voices let go by the overload guard, since the start */
     volatile float since;                /* (0.12) seconds since the newest note started (the engine pictures) */
     volatile float vel;                  /* its velocity, 0..1 */

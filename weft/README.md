@@ -254,3 +254,14 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
   (weft/engine_hot.inc is compiled twice), while you play. The sound is the same either way.
 - VOICE page: LOAD AVG (about a second) and PEAK (the last 3-4 seconds), with a tick on the bar at the peak. Switching
   CODE starts both over.
+
+## Heavy sounds hold fewer notes (0.13.4)
+
+- The FM-1 measures how long each block of sound takes. With no note sounding that is the fixed part (mostly the
+  effects); with notes, each note's share. A new note takes a free voice only while the total stays under about two
+  thirds of the processor; otherwise it replaces the oldest note (a released one first). So a heavy pad holds fewer
+  notes instead of overloading, and a light sound keeps all of them. The VOICE page shows LIMIT n when the limit is
+  below the VOICES setting. (Not on the host or the emulator, whose renders stay the same each run.)
+- Speed-ups with the same sound: SUPERSAW's steps and gains worked out once a block (about a quarter cheaper a note),
+  the ladder filter's coefficients once a block, the reverb's delay reads without a divide. Renders are identical
+  except the ladder filter (at most one step of 16-bit in the test).
