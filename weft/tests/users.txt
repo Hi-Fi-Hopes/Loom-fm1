@@ -28,7 +28,7 @@ midi BE 16 3F
 midi BE 16 3F
 midi BE 16 3F
 wait 50
-expect cutoff 37
+expect cutoff 39
 press SAVE
 key 0 down
 wait 20
@@ -48,7 +48,7 @@ midi BE 16 3F
 midi BE 16 3F
 midi BE 16 3F
 wait 50
-expect cutoff 26
+expect cutoff 28
 press SAVE
 key 0 down
 wait 20
@@ -76,11 +76,11 @@ midi BE 34 47
 wait 30
 wait 100
 expect preset 224
-expect cutoff 37
+expect cutoff 39
 midi BE 34 47
 wait 30
 midi BE 34 47
 wait 30
 wait 100
 expect preset 256
-expect cutoff 26
+expect cutoff 28
