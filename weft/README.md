@@ -224,3 +224,17 @@ now about 8 dB lower. A drum voice is freed once its drum dies away, even with t
 time, works out its set-up only when something changes, skips the noise and click once they have died away, skips
 the filter when a kit's filter is wide open, and frees a drum's voice at -60 dB. On the host it costs about a
 quarter of what 0.12 did, less than a six-voice supersaw pad.
+
+## Bank jump, drum tuning, WIND, ambient pads (0.13)
+
+- **Bank jump.** Turn PRESET fast (on the FM-1 or the Launchkey's bank-2 PRESET encoder), or turn it with SAVE held,
+  and it jumps a bank of 16 at a time: Loom's eight banks, Chapmania 1-16, 17-32 and so on, then the user banks.
+  (SAVE let go after a jump saves nothing.)
+- **Each drum's tuning and level.** On OSC 1 ENGINE with DRUM KIT, SEMI, FINE and the OSC 1 level become DRUM (which
+  drum; playing one selects it), DR TUNE (+-12 semitones) and DR LEVEL (off, -16 dB .. +4 dB). Saved with the sound.
+- **WIND** (the last TABLE value): breath through a pipe. POSITION from all air to a pure tone, BREATH, CHIFF (the
+  puff at the start of a note), FLUTTER (a slow wander in pitch and breath).
+- Chapmania 81-96, long slow pads: LID DRONE, BREATHING ORGAN, AIR PIPES, FOGHORN CHOIR, TIDAL CHORDS, GLASS
+  CATHEDRAL, SLOW BRASS SWELL, DISTANT STRINGS, MEMORY TAPE, UNDERWATER HYMN, WINTER LIGHT, HALO DRIFT, SUNKEN BELLS,
+  WIND OVER WATER, ETERNAL CHORD, NIGHT BLOOM (the mod wheel opens its vowel). User slots start at preset 224.
+- ADDITIVE with STRETCH turns its partials by rotation instead of working out sines: about a third of the cost.

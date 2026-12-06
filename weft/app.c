@@ -28,12 +28,12 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.12.2"
+#define WEFT_VERSION "0.13"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
        K_AMODE, K_ADIV, K_DTIME, K_TEMPO, K_OCT, K_SEMI, K_CENT, K_PCT, K_PHASE, K_VOICES,
-       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS, K_MTSRC, K_VIS, K_HUE, K_RATIO };
+       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS, K_MTSRC, K_VIS, K_HUE, K_RATIO, K_DRUM, K_DLVL };
 typedef struct {
     const char *name;
     int8_t lo, hi, def;
@@ -104,6 +104,8 @@ static const pinfo_t PI[NPARAM] = {
     {"RATIO", 0, NRATIO - 1, 1, K_RATIO}, {"FEEDBACK", 0, 127, 0, K_NUM},
     {"DECAY", 0, 127, 70, K_NUM}, {"PICK", 0, 127, 30, K_NUM}, {"TONE", 0, 127, 80, K_NUM},
     {"DECAY", 0, 127, 70, K_NUM}, {"PICK", 0, 127, 30, K_NUM}, {"TONE", 0, 127, 80, K_NUM},
+    {"DRUM", 0, 23, 0, K_DRUM}, {"DR TUNE", -12, 12, 0, K_SEMI}, {"DR LEVEL", 0, 9, 7, K_DLVL},
+    {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM},
 };
 _Static_assert(sizeof PI / sizeof PI[0] == NPARAM, "a PI entry for every parameter");
 
@@ -238,13 +240,32 @@ static int page_param(int pg, int k)
         return (o ? P_O2_E1 : P_O1_E1) + 1;
     if (p == (o ? P_O2_SCAN : P_O1_SCAN))
         return (o ? P_O2_E1 : P_O1_E1) + 2;
+    if (t == ENG_KIT) {                  /* DRUM KIT: SEMI, FINE, LEVEL give way to the drum being edited */
+        if (p == (o ? P_O2_SEMI : P_O1_SEMI))
+            return P_DK_SEL;
+        if (p == (o ? P_O2_FINE : P_O1_FINE))
+            return P_DK_TUNE;
+        if (p == (o ? P_MX_O2 : P_MX_O1))
+            return P_DK_LVL;
+    }
     return p;
+}
+static void dk_view(void)                /* DRUM TUNE and DRUM LEVEL: the drum DRUM names (its packed value) */
+{
+    int v = weft_p[P_DK + (uint32_t)weft_p[P_DK_SEL] % 24u] + 125;
+    weft_p[P_DK_TUNE] = (int8_t)(v / 10 - 12);
+    weft_p[P_DK_LVL] = (int8_t)(v % 10);
 }
 static void eng_defaults(int p)           /* TABLE turned to an engine: its own three to their starting values */
 {
+    if (p == P_DK_SEL)
+        dk_view();
+    if (p == P_DK_TUNE || p == P_DK_LVL) /* (and the drum's own, packed) */
+        weft_p[P_DK + (uint32_t)weft_p[P_DK_SEL] % 24u] =
+            (int8_t)((weft_p[P_DK_TUNE] + 12) * 10 + weft_p[P_DK_LVL] - 125);
     static const int8_t D[NOSCT - ENG_PLUCK][3] = {{70, 30, 80}, {70, 30, 80}, {64, 0, 30}, {0, 0, 0}, {127, 0, 0},
                                                    {40, 0, 20}, {60, 50, 60}, {64, 0, 30}, {20, 64, 40},
-                                                   {64, 64, 20}};
+                                                   {64, 64, 20}, {60, 50, 30}};
     int t, k;
     if (p != P_O1_TABLE && p != P_O2_TABLE)
         return;
@@ -261,7 +282,8 @@ static const char *pname(int p)
     static const char *const EN[NOSCT - ENG_PLUCK][3] = {
         {"DECAY", "PICK", "TONE"}, {"DECAY", "EXCITE", "BRIGHT"}, {"MIX", "SUB", "DRIFT"}, {"SHAPE", "FOLD", "SUB"},
         {"BITS", "ARP", "NOISE"}, {"WAVE", "SPREAD", "DETUNE"}, {"TINE", "BARK", "DECAY"},
-        {"ODD/EVEN", "STRETCH", "SHIMMER"}, {"BREATH", "SIZE", "SOFT"}, {"DECAY", "SNAP", "HUMAN"}};
+        {"ODD/EVEN", "STRETCH", "SHIMMER"}, {"BREATH", "SIZE", "SOFT"}, {"DECAY", "SNAP", "HUMAN"},
+        {"BREATH", "CHIFF", "FLUTTER"}};
     if (p >= P_O1_E1 && p <= P_O2_E3) {
         int o = p >= P_O2_E1, t = weft_p[o ? P_O2_TABLE : P_O1_TABLE];
         return t >= ENG_PLUCK && t < NOSCT ? EN[t - ENG_PLUCK][(p - P_O1_E1) % 3] : PI[p].name;
@@ -368,6 +390,13 @@ static void param_text(int p, int v, char *b, int short_dest)
     case K_AVEL: text_cat(b, AV_NAME[(uint32_t)v % NAV]); break;
     case K_MTSRC: text_cat(b, MS_NAME[(uint32_t)v % NMS]); break;
     case K_VIS: text_cat(b, VIS_NAME[(uint32_t)v % NVIS]); break;
+    case K_DRUM: text_cat(b, eng_drum_name(v)); break;
+    case K_DLVL: {                       /* 0 off, 7 as made */
+        static const char *const L[10] = {"OFF", "-16 DB", "-12 DB", "-9 DB", "-6 DB", "-4 DB", "-2 DB", "0 DB",
+                                          "+2 DB", "+4 DB"};
+        text_cat(b, L[(uint32_t)v % 10u]);
+        break;
+    }
     case K_RATIO: {                      /* 1.414 -> "1.41" */
         int32_t r = (int32_t)(ENG_RATIO[(uint32_t)v % NRATIO] * 100.0f + 0.5f);
         int_text(r / 100, b + text_len(b));
@@ -414,7 +443,7 @@ static void param_text(int p, int v, char *b, int short_dest)
 
 /* ------------------------------------------------------------ presets --- */
 /* 64 factory sounds (each the defaults with a few values changed) and 64 of the player's (SAVE + white key) */
-#define NFACTORY 80
+#define NFACTORY 96
 #define NUSER 64
 /* the presets in turn: Loom's 128 (its 8 banks of 16; program change 0..127 picks them), Weft's own 16, the
  * player's 16 */
@@ -673,6 +702,64 @@ static const factory_t FACTORY[NFACTORY] = {
 #undef LFO
 #undef ARP
 #undef ENG1
+    /* (0.13) WIND, and long slow pads on the newer engines: 81-96 */
+#define ENG1(t, a, b, c, pos) P_O1_TABLE, t, P_O1_E1, a, P_O1_E2, b, P_O1_E3, c, P_O1_POS, pos
+#define ENG2(t, a, b, c, pos) P_O2_TABLE, t, P_O2_E1, a, P_O2_E2, b, P_O2_E3, c, P_O2_POS, pos
+#define SLOW(a, r) P_E1 + E_ATK, a, P_E1 + E_SUS, 120, P_E1 + E_REL, r
+#define LFO(n, sh, rate, dst, dep) P_L1 + 8 * (n) + L_SHAPE, sh, P_L1 + 8 * (n) + L_RATE, rate, \
+    P_L1 + 8 * (n) + L_DEST, dst, P_L1 + 8 * (n) + L_DEPTH, dep
+#define HALL(mix, size) P_RV_MIX, mix, P_RV_SIZE, size
+    {"LID DRONE", {ENG1(ENG_SAW, 80, 60, 70, 25), ENG2(ENG_ADD, 64, 0, 80, 40), P_O2_SEMI, 12, P_MX_O2, 45,
+                   P_F1_TYPE, F1_LADDER, P_F1_CUT, 48, P_F1_RES, 15, P_F1_ENV, 0, LFO(0, LS_DRIFT, 8, D_CUT1, 40),
+                   SLOW(118, 122), P_TP_WOW, 25, P_TP_SAT, 30, HALL(110, 127), P_RV_PRE, 25, END}},
+    {"BREATHING ORGAN", {ENG1(ENG_WIND, 35, 20, 30, 95), ENG2(ENG_ADD, 64, 0, 40, 45), P_MX_O2, 50,
+                         LFO(0, LS_SINE, 6, D_LEVEL, 30), SLOW(95, 110), P_CH_MIX, 50, P_CH_MODE, CHM_ENSEMBLE,
+                         HALL(95, 120), END}},
+    {"AIR PIPES", {P_AMP_LVL, 72, ENG1(ENG_WIND, 80, 70, 50, 30), P_MX_O2, 0, SLOW(60, 90), P_CH_MIX, 40, P_DL_MIX, 30, P_DL_TIME, 6,
+                   P_DL_FB, 50, HALL(90, 115), END}},
+    {"FOGHORN CHOIR", {P_AMP_LVL, 57, ENG1(ENG_VOX, 30, 20, 70, 85), ENG2(ENG_WIND, 70, 0, 60, 60), P_O2_SEMI, -12, P_MX_O2, 70,
+                       LFO(0, LS_DRIFT, 6, D_O1_POS, 30), SLOW(110, 120), P_F1_CUT, 70, HALL(105, 125), END}},
+    {"TIDAL CHORDS", {ENG1(ENG_CHORD, 30, 100, 40, 82), P_MX_O2, 0, P_F1_TYPE, F1_LADDER, P_F1_CUT, 55, P_F1_RES, 30,
+                      P_F1_ENV, 0, LFO(0, LS_SINE, 5, D_CUT1, 55), SLOW(105, 118), P_CH_MIX, 60, HALL(100, 122),
+                      P_DL_MIX, 25, P_DL_TIME, 7, P_DL_FB, 60, END}},
+    {"GLASS CATHEDRAL", {ENG1(ENG_ADD, 20, 40, 100, 70), ENG2(ENG_ADD, 90, 0, 70, 40), P_O2_SEMI, 7, P_MX_O2, 50,
+                         SLOW(110, 122), HALL(118, 127), P_RV_SHIM, 70, P_RV_PRE, 40, P_RV_LOCUT, 30, END}},
+    {"SLOW BRASS SWELL", {ENG1(ENG_PD, 90, 10, 40, 25), ENG2(ENG_SAW, 70, 30, 60, 30), P_MX_O2, 40,
+                          P_E3 + E_ATK, 110, P_E3 + E_DEC, 120, P_E3 + E_SUS, 80, P_E3 + E_DEST, D_O1_POS,
+                          P_E3 + E_AMT, 30, P_F1_CUT, 60, P_F1_ENV, 20, P_E2 + E_ATK, 105, SLOW(112, 118),
+                          P_TP_SAT, 40, HALL(100, 120), END}},
+    {"DISTANT STRINGS", {ENG1(ENG_SAW, 75, 0, 80, 35), P_MX_O2, 0, P_F1_TYPE, F1_LP24, P_F1_CUT, 58, P_F1_ENV, 0,
+                         P_F2_TYPE, F2_HP, P_F2_CUT, 30, SLOW(100, 115), P_CH_MIX, 70, P_CH_MODE, CHM_ENSEMBLE,
+                         HALL(110, 125), P_RV_PRE, 30, END}},
+    {"MEMORY TAPE", {ENG1(ENG_EP, 40, 30, 70, 30), P_MX_O2, 0, P_E1 + E_ATK, 0, P_E1 + E_DEC, 115, P_E1 + E_SUS, 40,
+                     P_E1 + E_REL, 110, P_TP_WOW, 70, P_TP_FLUT, 40, P_TP_SAT, 50, P_LO_RATE, 15, HALL(105, 124),
+                     P_DL_MIX, 30, P_DL_TIME, 6, P_DL_FB, 65, P_DL_MODE, DLM_PING, END}},
+    {"UNDERWATER HYMN", {P_AMP_LVL, 70, ENG1(ENG_ADD, 64, 0, 60, 55), ENG2(ENG_CHORD, 0, 100, 30, 25), P_MX_O2, 45, P_F1_TYPE,
+                         F1_LADDER, P_F1_CUT, 42, P_F1_RES, 50, P_F1_ENV, 0, LFO(0, LS_TRI, 4, D_CUT1, 45),
+                         LFO(1, LS_SINE, 20, D_PITCH, 4), SLOW(100, 120), HALL(115, 126), END}},
+    {"WINTER LIGHT", {P_AMP_LVL, 45, P_O1_TABLE, ENG_RESO, P_O1_E1, 110, P_O1_E2, 127, P_O1_E3, 70, P_O1_POS, 118,
+                      ENG2(ENG_SAW, 60, 0, 70, 20), P_O2_SEMI, 12, P_MX_O2, 35, P_MX_O1, 90, SLOW(100, 120),
+                      LFO(0, LS_DRIFT, 10, D_O1_POS, 25), HALL(110, 126), P_RV_SHIM, 40, END}},
+    {"HALO DRIFT", {ENG1(ENG_ADD, 10, 0, 90, 30), ENG2(ENG_FM, 0, 0, 0, 15), P_O2_RATIO, 3, P_MX_O2, 40,
+                    LFO(0, LS_DRIFT, 7, D_O2_POS, 50), LFO(1, LS_DRIFT, 5, D_PAN, 40), SLOW(108, 122), P_CH_MIX, 50,
+                    HALL(112, 126), P_DL_MIX, 20, P_DL_TIME, 7, END}},
+    {"SUNKEN BELLS", {P_O1_TABLE, ENG_RESO, P_O1_E1, 120, P_O1_E2, 0, P_O1_E3, 50, P_O1_POS, 95, P_MX_O2, 0,
+                      P_E1 + E_ATK, 0, P_E1 + E_DEC, 127, P_E1 + E_SUS, 0, P_E1 + E_REL, 120, P_F1_CUT, 75,
+                      P_DL_MIX, 40, P_DL_TIME, 7, P_DL_FB, 70, P_DL_TONE, 35, HALL(115, 127), P_RV_PRE, 50, END}},
+    {"WIND OVER WATER", {P_AMP_LVL, 52, ENG1(ENG_WIND, 110, 40, 90, 10), ENG2(ENG_ADD, 64, 0, 100, 20), P_O2_SEMI, 12,
+                         P_MX_O2, 30, LFO(0, LS_DRIFT, 6, D_LEVEL, 50), LFO(1, LS_DRIFT, 4, D_CUT1, 40), P_F1_CUT, 75,
+                         SLOW(115, 122), HALL(108, 125), END}},
+    {"ETERNAL CHORD", {ENG1(ENG_CHORD, 50, 70, 20, 55), ENG2(ENG_CHORD, 0, 100, 40, 55), P_O2_SEMI, 12, P_O2_FINE, 6,
+                       P_MX_O2, 40, P_F1_CUT, 62, P_F1_ENV, 0, LFO(0, LS_DRIFT, 5, D_CUT1, 30), SLOW(120, 125),
+                       P_TP_WOW, 20, HALL(120, 127), P_RV_SHIM, 30, END}},
+    {"NIGHT BLOOM", {ENG1(ENG_VOX, 40, 70, 60, 20), ENG2(ENG_SAW, 70, 0, 80, 25), P_MX_O2, 50, P_F1_CUT, 60, P_F1_ENV, 0,
+                     MT(0, MS_WHEEL, D_O1_POS, 60), MT(1, MS_WHEEL, D_CUT1, 30), LFO(0, LS_DRIFT, 6, D_O1_POS, 25),
+                     SLOW(100, 118), HALL(108, 125), END}},
+#undef ENG2
+#undef SLOW
+#undef LFO
+#undef HALL
+#undef ENG1
 #undef ENG2
 #undef KEYS
 #undef SLOW
@@ -823,6 +910,7 @@ static void load_all(void)
         sound_defaults();
         ui.preset = WEFT_BASE;           /* (nothing saved: the defaults, Chapmania's INIT) */
     }
+    dk_view();
     user_migrate();
     {
         int k, s;
@@ -906,12 +994,33 @@ static void preset_recall(int i)
     }
     for (k = 0; k < P_KEEP_END - P_VIS_MODE; k++)
         weft_p[P_VIS_MODE + k] = vis[k];
+    dk_view();
     ui.edited = 0;
     ui.dirty = 1;
     preset_name(ui.preset, t);
     preset_bank(ui.preset, b);
     app_say(b, t);
     ui.redraw |= 7;
+}
+
+/* (0.13) a bank at a time: Loom's eight, Chapmania's, the player's, 16 each. Each starts at a multiple of 16 */
+static void preset_jump(int dir)
+{
+    int p = ui.preset;
+    if (dir > 0)
+        p = (p / 16 + 1) * 16;
+    else
+        p = p % 16 ? p / 16 * 16 : p - 16;
+    preset_recall((p % NPRESET + NPRESET) % NPRESET);
+}
+static void preset_step(int e, int fast)  /* a turn: one at a time, or a bank at a time (fast, or SAVE held) */
+{
+    if (fast || (ui.btn >> B_SAVE & 1u)) {
+        ui.save_used = 1;                /* (SAVE let go after: nothing saved) */
+        preset_jump(e > 0 ? 1 : -1);
+    } else {
+        preset_recall(ui.preset + e);
+    }
 }
 
 static void preset_store(int w)          /* SAVE + white key w: the sound into USER w+1 of the bank of 16 it is in */
@@ -1403,7 +1512,7 @@ static void bank2_turn(int k, int e)
         if (!step)
             return;
         if (k == 0) {
-            preset_recall(ui.preset + step);
+            preset_step(step, step >= 3 || step <= -3);
             return;
         }
         if (k == 2) {
@@ -1493,7 +1602,7 @@ static void input(void)
         if (k == EN_SELECT) {
             set_page(ui.page + (e > 0 ? 1 : -1));
         } else if (k == EN_PRESET) {
-            preset_recall(ui.preset + (e > 0 ? 1 : -1));
+            preset_step(e > 0 ? 1 : -1, e >= 3 || e <= -3);
         } else if (k == EN_ALGO) {       /* filter 1's cutoff, always */
             int v = clamp(weft_p[P_F1_CUT] + (e > 1 || e < -1 ? e * 2 : e), 0, 127);
             if (v != weft_p[P_F1_CUT]) {
@@ -1785,6 +1894,33 @@ static void pic_engine(int o, int t, float pos, uint16_t c)
         for (k = 0; k < NDRUM; k++)
             cv_rect(132 + (k % 12) * 8, 54 + (k / 12) * 10, 6, 8, k == d && sounding() ? C_HI : C_DIM);
         cv_text(132, 22, &FONT_XS, eng_drum_name(d), sounding() ? c : C_GRAY);
+        break;
+    }
+    case ENG_WIND: {                     /* a pipe, the breath streaming through it, wavering */
+        cv_rect(20, 30, 200, 2, C_GRAY);
+        cv_rect(20, 62, 200, 2, C_GRAY);
+        for (k = 0; k < 6; k++) {            /* holes */
+            cv_rect(70 + k * 24, 28, 8, 2, C_BLACK);
+            circ(74 + k * 24, 29, 4, 2, C_DIM);
+        }
+        for (k = 0; k < 3; k++) {            /* the air: lines streaming along, more breath, more wander */
+            int32_t px = 22, py = 46;
+            for (i = 1; i <= 40; i++) {
+                float u = (float)i / 40.0f;
+                float wv = fm_sinf(6.2831853f * (u * (2.0f + (float)k) - T * (0.6f + 0.2f * (float)k)))
+                           * (2.0f + 7.0f * a * (0.3f + e1) + 3.0f * e3 * fm_sinf(T * 1.3f + (float)k));
+                int32_t qx = 22 + i * 196 / 40, qy = 46 + (k - 1) * 6 + (int32_t)(wv * (1.0f - pos * 0.6f));
+                cv_line(px, py, qx, qy, k == 1 ? c : C_DIM);
+                px = qx;
+                py = qy;
+            }
+        }
+        if (env > 0.01f)                     /* the chiff: a puff at the mouth */
+            for (k = 0; k < 6; k++) {
+                float r = s * 120.0f + (float)k * 5.0f;
+                if (r < 40.0f && e2 > 0.05f)
+                    cv_rect(22 + (int32_t)r, 40 + (int32_t)(fm_sinf((float)k * 2.1f + T) * 8.0f), 2, 2, C_HI);
+            }
         break;
     }
     default: break;
@@ -2560,6 +2696,19 @@ void app_frame(void)
         }
         ui.redraw = 0;
         return;
+    }
+    {                                    /* (0.13) DRUM KIT's engine page: the drum just played is the one edited */
+        static float since_seen;
+        float sn = weft_view.since;
+        int pg2 = PAGES[ui.page].p[2];
+        if (sn < since_seen && (pg2 == P_O1_RATIO || pg2 == P_O2_RATIO)
+            && weft_p[pg2 == P_O2_RATIO ? P_O2_TABLE : P_O1_TABLE] == ENG_KIT
+            && weft_p[P_DK_SEL] != (int8_t)(weft_view.note % 24u)) {
+            weft_p[P_DK_SEL] = (int8_t)(weft_view.note % 24u);
+            dk_view();
+            ui.redraw |= 4;
+        }
+        since_seen = sn;
     }
     {                                    /* the moving pictures: 20 times a second while something sounds */
         uint8_t pic = PAGES[ui.page].pic;

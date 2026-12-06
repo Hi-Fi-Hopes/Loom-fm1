@@ -220,3 +220,27 @@ midi 80 47 00
 wait 100
 wait 500
 wavstop
+# 0.13: per-drum tuning and level on the engine page: play the snare (it becomes the drum edited), tune it +5
+wait 300
+expect page 1
+midi 90 32 64
+wait 100
+midi 80 32 00
+wait 100
+expect p218 2
+midi BE 1A 41
+midi BE 1A 41
+midi BE 1A 41
+midi BE 1A 41
+midi BE 1A 41
+wait 50
+expect p219 5
+expect p223 52
+midi BE 1C 3F
+midi BE 1C 3F
+midi BE 1C 3F
+midi BE 1C 3F
+wait 50
+expect p220 5
+expect p223 50
+shot kit_drum.png

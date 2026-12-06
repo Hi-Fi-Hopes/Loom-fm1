@@ -7,7 +7,7 @@
 #define WEFT_SR 44100.0f
 #define WEFT_TABLES 16           /* Loom's wavetables (../wavetables.h, tools/gen_tables.py) */
 /* (0.9) engines: the oscillators' TABLE goes on past the wavetables */
-enum { ENG_FM = WEFT_TABLES, ENG_PLUCK, ENG_RESO, ENG_SAW, ENG_PD, ENG_CHIP, ENG_CHORD, ENG_EP, ENG_ADD, ENG_VOX, ENG_KIT, NOSCT };
+enum { ENG_FM = WEFT_TABLES, ENG_PLUCK, ENG_RESO, ENG_SAW, ENG_PD, ENG_CHIP, ENG_CHORD, ENG_EP, ENG_ADD, ENG_VOX, ENG_KIT, ENG_WIND, NOSCT };
 enum { NDRUM = 24 };
 const char *eng_drum_name(int d);
 float eng_res_ratio(float pos, int k);
@@ -69,7 +69,10 @@ enum {
     P_O1_RATIO, P_O1_FB, P_O2_RATIO, P_O2_FB,
     /* (0.10) the other engines' own three, each oscillator's (their names change with the engine) */
     P_O1_E1, P_O1_E2, P_O1_E3, P_O2_E1, P_O2_E2, P_O2_E3,
-    NPARAM
+    /* (0.13) DRUM KIT's own drums: the one being edited, its tuning and level (a view of P_DK + it), and each drum's
+     * tuning and level packed in one value: (v + 125) = (semitones + 12) * 10 + level step (0 off .. 7 as made .. 9) */
+    P_DK_SEL, P_DK_TUNE, P_DK_LVL, P_DK, P_DK_END = P_DK + 24,
+    NPARAM = P_DK_END
 };
 /* an envelope's and an LFO's own parameters, from its base */
 enum { E_DLY, E_ATK, E_HOLD, E_DEC, E_SUS, E_REL, E_DEST, E_AMT };

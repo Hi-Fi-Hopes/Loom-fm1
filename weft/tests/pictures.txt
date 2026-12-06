@@ -1,4 +1,4 @@
-# Chapmania 0.12: each engine's moving picture on OSC 1 (pic16.png .. pic26.png)
+# Chapmania 0.12/0.13: each engine's moving picture on OSC 1 (pic16.png .. pic27.png)
 wait 7600
 expect page 0
 midi BE 15 41
@@ -175,4 +175,13 @@ wait 150
 shot pic26.png
 wait 300
 midi 80 30 00
+wait 400
+midi BE 15 41
+wait 1500
+expect p0 27
+midi 90 3C 64
+wait 150
+shot pic27.png
+wait 300
+midi 80 3C 00
 wait 400
