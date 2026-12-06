@@ -1,0 +1,222 @@
+# Chapmania 0.12: DRUM KIT on oscillator 1, all 24 drums (C3-B4) (kit.wav)
+wait 7600
+midi 9E 28 7F
+midi 8E 28 00
+wait 30
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+wait 30
+midi 9E 24 7F
+midi 8E 24 00
+wait 30
+expect page 0
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+wait 50
+expect p0 26
+midi 9E 24 7F
+midi 8E 24 00
+wait 30
+expect page 1
+shot kit_page.png
+wav kit.wav
+midi 90 30 64
+wait 700
+midi 80 30 00
+wait 100
+midi 90 31 64
+wait 700
+midi 80 31 00
+wait 100
+midi 90 32 64
+wait 700
+midi 80 32 00
+wait 100
+midi 90 33 64
+wait 700
+midi 80 33 00
+wait 100
+midi 90 34 64
+wait 700
+midi 80 34 00
+wait 100
+midi 90 35 64
+wait 700
+midi 80 35 00
+wait 100
+midi 90 36 64
+wait 700
+midi 80 36 00
+wait 100
+midi 90 37 64
+wait 700
+midi 80 37 00
+wait 100
+midi 90 38 64
+wait 700
+midi 80 38 00
+wait 100
+midi 90 39 64
+wait 700
+midi 80 39 00
+wait 100
+midi 90 3A 64
+wait 700
+midi 80 3A 00
+wait 100
+midi 90 3B 64
+wait 700
+midi 80 3B 00
+wait 100
+midi 90 3C 64
+wait 700
+midi 80 3C 00
+wait 100
+midi 90 3D 64
+wait 700
+midi 80 3D 00
+wait 100
+midi 90 3E 64
+wait 700
+midi 80 3E 00
+wait 100
+midi 90 3F 64
+wait 700
+midi 80 3F 00
+wait 100
+midi 90 40 64
+wait 700
+midi 80 40 00
+wait 100
+midi 90 41 64
+wait 700
+midi 80 41 00
+wait 100
+midi 90 42 64
+wait 700
+midi 80 42 00
+wait 100
+midi 90 43 64
+wait 700
+midi 80 43 00
+wait 100
+midi 90 44 64
+wait 700
+midi 80 44 00
+wait 100
+midi 90 45 64
+wait 700
+midi 80 45 00
+wait 100
+midi 90 46 64
+wait 700
+midi 80 46 00
+wait 100
+midi 90 47 64
+wait 700
+midi 80 47 00
+wait 100
+wait 500
+wavstop

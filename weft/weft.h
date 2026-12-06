@@ -7,7 +7,11 @@
 #define WEFT_SR 44100.0f
 #define WEFT_TABLES 16           /* Loom's wavetables (../wavetables.h, tools/gen_tables.py) */
 /* (0.9) engines: the oscillators' TABLE goes on past the wavetables */
-enum { ENG_FM = WEFT_TABLES, ENG_PLUCK, ENG_RESO, ENG_SAW, ENG_PD, ENG_CHIP, ENG_CHORD, ENG_EP, ENG_ADD, ENG_VOX, NOSCT };
+enum { ENG_FM = WEFT_TABLES, ENG_PLUCK, ENG_RESO, ENG_SAW, ENG_PD, ENG_CHIP, ENG_CHORD, ENG_EP, ENG_ADD, ENG_VOX, ENG_KIT, NOSCT };
+enum { NDRUM = 24 };
+const char *eng_drum_name(int d);
+float eng_res_ratio(float pos, int k);
+float eng_chord_ratio(float pos, int k);
 #define NCHORD 10                        /* CHORD's chords */
 #define NPD 5                            /* PHASE's shapes */
 #define NRATIO 18
@@ -114,6 +118,9 @@ typedef struct {
     volatile float pos[2];               /* oscillator 1 and 2's positions sounding, 0..1 (modulation included) */
     volatile uint8_t arp_step;           /* bumped at each arpeggiated note */
     volatile uint8_t shed;               /* voices let go by the overload guard, since the start */
+    volatile float since;                /* (0.12) seconds since the newest note started (the engine pictures) */
+    volatile float vel;                  /* its velocity, 0..1 */
+    volatile uint8_t note;               /* its note */
 } weft_view_t;
 extern weft_view_t weft_view;
 

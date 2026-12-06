@@ -52,6 +52,7 @@ const char *eng_table_name(int t)
     case ENG_EP: return "E-PIANO";
     case ENG_ADD: return "ADDITIVE";
     case ENG_VOX: return "FORMANT";
+    case ENG_KIT: return "DRUM KIT";
     default: return WT_NAME[t];
     }
 }
@@ -277,6 +278,20 @@ static const float VOWEL[5][3][2] = {      /* Hz, gain: A E I O U */
     {{800.0f, 1.0f}, {1150.0f, 0.5f}, {2900.0f, 0.025f}}, {{350.0f, 1.0f}, {2000.0f, 0.1f}, {2800.0f, 0.18f}},
     {{270.0f, 1.0f}, {2140.0f, 0.25f}, {2950.0f, 0.05f}}, {{450.0f, 1.0f}, {800.0f, 0.28f}, {2830.0f, 0.08f}},
     {{325.0f, 1.0f}, {700.0f, 0.16f}, {2700.0f, 0.02f}}};
+float eng_res_ratio(float pos, int k)    /* (the picture) RESONATOR's partial k, as POSITION tunes it */
+{
+    float fp = fm_clampf(pos, 0.0f, 1.0f) * 3.999f, u;
+    int st = (int)fp;
+    u = fp - (float)st;
+    k &= 3;
+    return RES_SET[st][k] + (RES_SET[st + 1][k] - RES_SET[st][k]) * u;
+}
+float eng_chord_ratio(float pos, int k)  /* (the picture) CHORD's voice k */
+{
+    int i = (int)(pos * (float)NCHORD);
+    i = i < 0 ? 0 : i >= NCHORD ? NCHORD - 1 : i;
+    return fm_exp2f((float)CHORDS[i][k & 3] * (1.0f / 12.0f));
+}
 const char *eng_pd_name(int v)
 {
     static const char *const N[NPD] = {"SAW", "SQUARE", "PULSE", "RESO SAW", "RESO TRI"};
@@ -516,7 +531,9 @@ void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o)
     for (i = 0; i < n; i++) {
         float ph = (float)i / (float)n;
         float fm = mode == MUT_FM ? fm_sinf(6.2831853f * ph) : 0.0f, s;
-        if (t >= ENG_SAW) {              /* one cycle of it, run (the supersaw's saws in step) */
+        if (t == ENG_KIT) {              /* a hit: a falling sine, dying away */
+            s = fm_sinf(6.2831853f * (ph * 3.0f + (1.0f - fm_exp2f(-ph * 6.0f)) * 1.5f)) * fm_exp2f(-ph * 4.0f);
+        } else if (t >= ENG_SAW) {       /* one cycle of it, run (the supersaw's saws in step) */
             static misc_t st;
             misc_c c;
             float ep[3];
@@ -581,6 +598,162 @@ static inline float ladder(svf_t *a, svf_t *b, float g, float k, float x)
     return y * (1.25f + 0.5f * k);          /* (the bass a high resonance takes, given back) */
 }
 static inline float g_of(float hz) { return fm_tanf(3.14159265f * fm_clampf(hz, 10.0f, 19000.0f) * INV_SR); }
+
+/* ----------------------------------------------------------- DRUM KIT --- */
+/* the note picks the drum, 24 over two octaves (C3-B3: an electronic kit; C4-B4: hand drums), again every two
+ * octaves. TONE: a sine and an overtone, their pitch falling (or rising) from the hit, and band-passed noise and a
+ * click; METAL: six square waves at clashing ratios, high-passed (hats, ride), or two (BELL: a cowbell); CLAP: noise
+ * in three quick bursts then a tail; SHAKE: noise with a soft attack. POSITION tunes the kit (+-12 semitones),
+ * DECAY stretches or shortens it, SNAP the noise and click, HUMAN changes each hit's tuning and level a little */
+enum { DR_TONE, DR_METAL, DR_BELL, DR_CLAP, DR_SHAKE };
+typedef struct {
+    uint8_t type;
+    float f0, ratio, b2, pamt, pdec, bdec, namt, ndec, nf, nk, click;
+} drum_t;
+static const drum_t DRUMS[NDRUM] = {
+    {DR_TONE, 50.0f, 1.5f, 0.0f, 4.0f, 0.12f, 0.55f, 0.05f, 0.02f, 3000.0f, 1.4f, 0.5f},      /* KICK */
+    {DR_TONE, 480.0f, 3.5f, 0.7f, 0.3f, 0.01f, 0.05f, 0.4f, 0.015f, 2500.0f, 0.8f, 0.6f},     /* RIM */
+    {DR_TONE, 185.0f, 1.76f, 0.6f, 0.5f, 0.03f, 0.18f, 0.9f, 0.28f, 5000.0f, 1.6f, 0.3f},     /* SNARE */
+    {DR_CLAP, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.2f, 0.35f, 1100.0f, 0.9f, 0.0f},          /* CLAP */
+    {DR_TONE, 95.0f, 1.5f, 0.15f, 0.6f, 0.15f, 0.6f, 0.12f, 0.05f, 1500.0f, 1.2f, 0.2f},      /* LOW TOM */
+    {DR_TONE, 135.0f, 1.5f, 0.15f, 0.6f, 0.15f, 0.5f, 0.12f, 0.05f, 1800.0f, 1.2f, 0.2f},     /* MID TOM */
+    {DR_METAL, 410.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.08f, 0.5f, 0.06f, 7500.0f, 1.2f, 0.0f},      /* CLOSED HAT */
+    {DR_TONE, 190.0f, 1.5f, 0.15f, 0.6f, 0.15f, 0.45f, 0.12f, 0.05f, 2200.0f, 1.2f, 0.2f},    /* HIGH TOM */
+    {DR_METAL, 410.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.6f, 0.5f, 0.5f, 7500.0f, 1.2f, 0.0f},        /* OPEN HAT */
+    {DR_METAL, 330.0f, 0.0f, 0.0f, 0.0f, 0.0f, 2.2f, 0.6f, 1.6f, 5000.0f, 1.0f, 0.0f},        /* RIDE */
+    {DR_BELL, 540.0f, 1.48f, 0.0f, 0.0f, 0.0f, 0.35f, 0.0f, 0.1f, 800.0f, 0.7f, 0.0f},        /* COWBELL */
+    {DR_TONE, 42.0f, 1.5f, 0.0f, 1.5f, 0.2f, 2.5f, 0.02f, 0.02f, 2000.0f, 1.4f, 0.2f},        /* SUB BOOM */
+    {DR_TONE, 70.0f, 2.3f, 0.2f, 0.8f, 0.04f, 0.4f, 0.25f, 0.03f, 800.0f, 1.2f, 0.3f},        /* DJEMBE BASS */
+    {DR_TONE, 390.0f, 1.9f, 0.5f, 0.3f, 0.01f, 0.07f, 1.0f, 0.08f, 2200.0f, 0.6f, 0.6f},      /* DJEMBE SLAP */
+    {DR_TONE, 260.0f, 1.6f, 0.35f, 0.15f, 0.02f, 0.25f, 0.3f, 0.03f, 1500.0f, 0.9f, 0.3f},    /* DJEMBE TONE */
+    {DR_TONE, 330.0f, 2.1f, 0.4f, 0.25f, 0.01f, 0.06f, 0.9f, 0.06f, 1800.0f, 0.6f, 0.5f},     /* CONGA SLAP */
+    {DR_TONE, 180.0f, 1.59f, 0.25f, 0.12f, 0.03f, 0.45f, 0.2f, 0.02f, 1200.0f, 1.0f, 0.3f},   /* CONGA LOW */
+    {DR_TONE, 240.0f, 1.59f, 0.25f, 0.12f, 0.03f, 0.4f, 0.2f, 0.02f, 1500.0f, 1.0f, 0.3f},    /* CONGA HIGH */
+    {DR_TONE, 330.0f, 1.59f, 0.2f, 0.12f, 0.02f, 0.22f, 0.25f, 0.02f, 2500.0f, 1.0f, 0.4f},   /* BONGO LOW */
+    {DR_TONE, 460.0f, 1.59f, 0.2f, 0.12f, 0.02f, 0.17f, 0.25f, 0.02f, 3000.0f, 1.0f, 0.4f},   /* BONGO HIGH */
+    {DR_TONE, 520.0f, 2.0f, 0.5f, 0.05f, 0.02f, 0.8f, 0.3f, 0.02f, 3000.0f, 1.0f, 0.4f},      /* TABLA NA */
+    {DR_TONE, 85.0f, 2.0f, 0.15f, -0.25f, 0.25f, 0.9f, 0.1f, 0.03f, 600.0f, 1.2f, 0.2f},      /* TABLA GE */
+    {DR_SHAKE, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.12f, 7000.0f, 1.0f, 0.0f},         /* SHAKER */
+    {DR_TONE, 110.0f, 1.5f, 0.1f, -0.4f, 0.15f, 0.6f, 0.05f, 0.02f, 400.0f, 1.3f, 0.0f}};     /* UDU */
+const char *eng_drum_name(int d)
+{
+    static const char *const N[NDRUM] = {"KICK", "RIM", "SNARE", "CLAP", "LOW TOM", "MID TOM", "CLOSED HAT",
+                                         "HIGH TOM", "OPEN HAT", "RIDE", "COWBELL", "SUB BOOM", "DJEMBE BASS",
+                                         "DJEMBE SLAP", "DJEMBE TONE", "CONGA SLAP", "CONGA LOW", "CONGA HIGH",
+                                         "BONGO LOW", "BONGO HIGH", "TABLA NA", "TABLA GE", "SHAKER", "UDU"};
+    return N[(uint32_t)d % NDRUM];
+}
+static const float DR_GAIN[NDRUM] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 12.0f, 1.0f, 8.0f, 4.0f, 1.0f, 1.0f,
+                                     1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 2.5f, 1.0f};
+static const float HAT_R[6] = {1.0f, 1.483f, 1.800f, 2.546f, 2.630f, 3.897f};   /* (an analogue kit's six) */
+typedef struct {
+    float ph[6], be, ne, pe, ce, ic1, ic2, var, lvl, vel;
+    int32_t t;
+    uint8_t hit, drum, choke;
+} kit_t;
+typedef struct { float f, bm, nm, pm, cm, g, k, namt, click, hum; } kit_c;
+static void kit_coefs(kit_c *c, const kit_t *s, float pos, const float *ep)
+{
+    const drum_t *d = &DRUMS[s->drum % NDRUM];
+    float tune = fm_exp2f((pos - 0.5f) * 2.0f), ds = fm_exp2f((ep[0] - 0.5f) * 4.0f), snap = ep[1] * 2.0f;
+    c->f = d->f0 * tune;
+    c->bm = d->bdec > 0.0f ? fm_exp2f(-9.97f / (d->bdec * ds * WEFT_SR)) : 0.0f;
+    c->nm = fm_exp2f(-9.97f / (d->ndec * ds * WEFT_SR));
+    c->pm = d->pdec > 0.0f ? fm_exp2f(-9.97f / (d->pdec * WEFT_SR)) : 0.0f;
+    c->cm = fm_exp2f(-9.97f / (0.004f * WEFT_SR));
+    c->g = g_of(d->nf * fm_sqrtf(tune));
+    c->k = d->nk;
+    c->namt = d->namt * (d->type == DR_TONE ? snap : 0.5f + 0.5f * snap);
+    c->click = d->click * snap;
+    c->hum = ep[2];
+}
+static inline float kit_run(kit_t *s, const kit_c *c)
+{
+    const drum_t *d = &DRUMS[s->drum % NDRUM];
+    float out = 0.0f, n, bp, lp, hp;
+    int k;
+    if (s->hit) {
+        s->hit = 0;
+        s->choke = 0;
+        s->be = s->ne = s->pe = s->ce = 1.0f;
+        s->t = 0;
+        for (k = 0; k < 6; k++)
+            s->ph[k] = 0.0f;
+        s->var = fm_exp2f(noise() * c->hum * 0.08f);
+        s->lvl = 1.0f - c->hum * 0.35f * fm_fabsf(noise());
+    }
+    if (s->choke) {
+        s->be *= 0.995f;
+        s->ne *= 0.995f;
+    }
+    n = noise();
+    switch (d->type) {
+    case DR_TONE: {
+        float f = c->f * s->var * (1.0f + d->pamt * s->pe), inc = fm_minf(f * INV_SR, 0.45f);
+        s->ph[0] = wrap1(s->ph[0] + inc);
+        s->ph[1] = wrap1(s->ph[1] + fm_minf(inc * d->ratio, 0.45f));
+        out = (fm_sinf(6.2831853f * s->ph[0]) + d->b2 * fm_sinf(6.2831853f * s->ph[1])) * s->be;
+        {
+            svf_t f1 = {s->ic1, s->ic2};
+            svf(&f1, c->g, c->k, n, &lp, &bp, &hp);
+            s->ic1 = f1.ic1;
+            s->ic2 = f1.ic2;
+        }
+        out += bp * s->ne * c->namt * (0.5f + 0.5f * s->vel) + n * s->ce * c->click;
+        s->pe *= c->pm;
+        break;
+    }
+    case DR_METAL:
+    case DR_BELL: {
+        float sq = 0.0f, f = c->f * s->var * INV_SR;
+        int nk = d->type == DR_BELL ? 2 : 6;
+        for (k = 0; k < nk; k++) {
+            float r = d->type == DR_BELL ? (k ? d->ratio : 1.0f) : HAT_R[k];
+            s->ph[k] = wrap1(s->ph[k] + fm_minf(f * r, 0.45f));
+            sq += s->ph[k] < 0.5f ? 1.0f : -1.0f;
+        }
+        sq *= d->type == DR_BELL ? 0.5f : 1.0f / 6.0f;
+        {
+            svf_t f1 = {s->ic1, s->ic2};
+            svf(&f1, c->g, c->k, sq * s->be + n * s->ne * c->namt, &lp, &bp, &hp);
+            s->ic1 = f1.ic1;
+            s->ic2 = f1.ic2;
+        }
+        out = d->type == DR_BELL ? bp * 2.0f : hp;
+        break;
+    }
+    case DR_CLAP: {
+        int sp = (int)(0.011f * WEFT_SR);
+        if (s->t < 3 * sp && s->t % sp == 0)
+            s->ce = 1.0f;
+        {
+            svf_t f1 = {s->ic1, s->ic2};
+            svf(&f1, c->g, c->k, n, &lp, &bp, &hp);
+            s->ic1 = f1.ic1;
+            s->ic2 = f1.ic2;
+        }
+        out = bp * c->namt * (s->ce * 1.3f + (s->t >= 2 * sp ? s->ne : 0.0f)) * 1.6f;
+        s->ce *= fm_exp2f(-9.97f / (0.012f * WEFT_SR));
+        break;
+    }
+    default: {                               /* SHAKE */
+        {
+            svf_t f1 = {s->ic1, s->ic2};
+            svf(&f1, c->g, c->k, n, &lp, &bp, &hp);
+            s->ic1 = f1.ic1;
+            s->ic2 = f1.ic2;
+        }
+        out = bp * c->namt * s->ne * (1.0f - s->ce) * 1.6f;
+        break;
+    }
+    }
+    s->be *= c->bm;
+    s->ne *= c->nm;
+    if (d->type != DR_CLAP)
+        s->ce *= c->cm;
+    s->t++;
+    return out * s->lvl * DR_GAIN[s->drum % NDRUM] * 0.8f;
+}
 
 /* ---------------------------------------------------------- envelopes --- */
 /* delay, attack (linear), hold, decay and release (exponential), stepped once a sub-block */
@@ -653,6 +826,7 @@ typedef struct {
     pluck_t pl[2];                       /* STRING's */
     reso_t rs[2];                        /* RESONATOR's */
     misc_t ms[2];                        /* SUPERSAW's, PHASE's, CHIP's */
+    kit_t kt[2];                         /* DRUM KIT's */
     float out1, out2, out3;              /* last samples (the FM mutators) */
     float scan_ph[2];                    /* each wavetable's own slow scan */
     float ncol;                          /* the noise's colour filter */
@@ -723,6 +897,20 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
         v->rs[0].strike = v->rs[1].strike = 1;
         v->ms[0].hit = v->ms[1].hit = 1;   /* (E-PIANO's strike: its time from 0, its velocity kept) */
         v->ms[0].nz = v->ms[1].nz = vel;
+        weft_view.since = 0.0f;
+        weft_view.vel = vel;
+        weft_view.note = (uint8_t)note;
+        for (e = 0; e < 2; e++) {        /* DRUM KIT: the drum this key plays; a closed hat cuts an open one */
+            v->kt[e].hit = 1;
+            v->kt[e].vel = vel;
+            v->kt[e].drum = (uint8_t)((unsigned)note % NDRUM);
+        }
+        if ((unsigned)note % NDRUM == 6u)
+            for (e = 0; e < NVOICE; e++)
+                if (vc[e].note >= 0 && (unsigned)vc[e].note % NDRUM == 8u) {
+                    vc[e].kt[0].choke = 1;
+                    vc[e].kt[1].choke = 1;
+                }
         v->rnd = noise();
         v->press = 0.0f;
         v->ch = start_ch;
@@ -1745,6 +1933,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     int t1, t2, m1, m2, s1, s2, w3, f1t, f2t, route, trans;
     fxc_t fxc;
     take_queue();
+    weft_view.since += (float)n * INV_SR;
     nvoice_live = weft_p[P_V_VOICES] >= 1 ? (weft_p[P_V_VOICES] <= NVOICE ? weft_p[P_V_VOICES] : NVOICE) : 1;
     arp_block(n);
     for (e = 0; e < NENV; e++)
@@ -1828,6 +2017,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
             float ix1 = 0.0f, ix2 = 0.0f, hz1 = 0.0f, hz2 = 0.0f, per[2] = {0}, loss[2] = {0};
             reso_c rc[2];
             misc_c mc[2];
+            kit_c kc[2];
             int o;
             if (x->env[0].stage == ENV_IDLE)
                 continue;
@@ -1901,6 +2091,8 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                         x->pl[o].pluck = 0;
                         pluck_excite(&x->pl[o], pl_buf[v][o], (int)(per[o] + 0.5f), ep[2], ep[1], 0.4f + 0.6f * x->vel);
                     }
+                } else if (t == ENG_KIT) {
+                    kit_coefs(&kc[o], &x->kt[o], pp, ep);
                 } else if (t >= ENG_SAW) {
                     misc_coefs(&mc[o], &x->ms[o], t, pp, ep);
                 } else if (t == ENG_RESO) {
@@ -1943,12 +2135,14 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                              ? (t1 == ENG_FM ? fm_op(&x->fmo[0], mutate(x->ph1, m1, ma1, fm1), inc1, rat1, fb1, ix1)
                                 : t1 == ENG_PLUCK ? pluck_run(&x->pl[0], pl_buf[v][0], per[0], p1, loss[0])
                                 : t1 == ENG_RESO ? reso_out(&x->rs[0], &rc[0], eo[0][1])
+                                : t1 == ENG_KIT ? kit_run(&x->kt[0], &kc[0])
                                 : t1 >= ENG_SAW ? misc_run(&x->ms[0], &mc[0], t1, inc1)
                                              : wt_read(t1, mip1, p1, mutate(x->ph1, m1, ma1, fm1))) : 0.0f;
                     sb = (l2 > 0.0f || ring > 0.0f || (m1 == MUT_FM && s1 == MSRC_OTHER))
                              ? (t2 == ENG_FM ? fm_op(&x->fmo[1], mutate(x->ph2, m2, ma2, fm2), inc2, rat2, fb2, ix2)
                                 : t2 == ENG_PLUCK ? pluck_run(&x->pl[1], pl_buf[v][1], per[1], p2, loss[1])
                                 : t2 == ENG_RESO ? reso_out(&x->rs[1], &rc[1], eo[1][1])
+                                : t2 == ENG_KIT ? kit_run(&x->kt[1], &kc[1])
                                 : t2 >= ENG_SAW ? misc_run(&x->ms[1], &mc[1], t2, inc2)
                                              : wt_read(t2, mip2, p2, mutate(x->ph2, m2, ma2, fm2))) : 0.0f;
                     if (m1 == MUT_FOLD)

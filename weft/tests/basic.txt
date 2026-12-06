@@ -138,7 +138,7 @@ wait 20
 key 0 up
 release SAVE
 wait 30
-expect preset 192
+expect preset 208
 wavstop
 # pads sent as CCs (a custom mode set to CC): MIXER
 midi BE 28 7F

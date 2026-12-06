@@ -189,3 +189,32 @@ sets them to a sensible start.
 Chapmania 49-64: DREAM SAWS, SAW CATHEDRAL, CZ BRASS, RESO SWEEP, FOLD GLASS, 8-BIT LULLABY, CHIP ARPS, CHORD MEMORY,
 MINOR NINES PAD, TINE PIANO, DUSTY RHODES, ORGAN DRAWBARS, HOLLOW SHIMMER, HAZE CHOIR, SOFT MONO BASS, WOODEN MALLETS.
 User slots now start at preset 192 (USER 1); saved user sounds keep their slot.
+
+## DRUM KIT, odd noises, moving pictures (0.12)
+
+DRUM KIT is the last TABLE value. The key picks the drum, 24 over two octaves, repeating every two octaves:
+
+| Key | C3-B3 (electronic kit) | C4-B4 (hand drums) |
+| --- | --- | --- |
+| C | KICK | DJEMBE BASS |
+| C# | RIM | DJEMBE SLAP |
+| D | SNARE | DJEMBE TONE |
+| D# | CLAP | CONGA SLAP |
+| E | LOW TOM | CONGA LOW |
+| F | MID TOM | CONGA HIGH |
+| F# | CLOSED HAT (cuts the open hat) | BONGO LOW |
+| G | HIGH TOM | BONGO HIGH |
+| G# | OPEN HAT | TABLA NA |
+| A | RIDE | TABLA GE (its pitch rises) |
+| A# | COWBELL | SHAKER |
+| B | SUB BOOM | UDU |
+
+POSITION tunes the whole kit (+-12 semitones, shown as ST), DECAY stretches or shortens every drum, SNAP sets the
+noise and click, HUMAN varies each hit's tuning and level a little. All synthesised, no samples.
+Chapmania 65-72: 909 KIT, HAND DRUMS, DEEP ROOM KIT, LOFI BEATS, DUB PERCUSSION, DRUM CIRCLE (hold some hand drums:
+the arpeggiator plays them at random, latched), TABLA DREAMS, GHOST KIT. 73-80, odd noises and foley: RAIN ON GLASS,
+RADIO STATIC, ALIEN CHATTER, CREAKING HULL (play low), BOWED SCRAP, HOLLOW WIND, BROKEN MACHINE, BUBBLE STREAM
+(RAIN, MACHINE and BUBBLE run the arpeggiator latched: hold a chord).
+Every engine now draws its own moving picture on the OSC pages (the FM modulator circling, the string shaking, the
+bars ringing, the saws drifting, the drum head rippling with the drum's name, and so on).
+User slots start at preset 208 (USER 1).

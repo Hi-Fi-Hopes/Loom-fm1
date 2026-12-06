@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.11"
+#define WEFT_VERSION "0.12"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -243,7 +243,8 @@ static int page_param(int pg, int k)
 static void eng_defaults(int p)           /* TABLE turned to an engine: its own three to their starting values */
 {
     static const int8_t D[NOSCT - ENG_PLUCK][3] = {{70, 30, 80}, {70, 30, 80}, {64, 0, 30}, {0, 0, 0}, {127, 0, 0},
-                                                   {40, 0, 20}, {60, 50, 60}, {64, 0, 30}, {20, 64, 40}};
+                                                   {40, 0, 20}, {60, 50, 60}, {64, 0, 30}, {20, 64, 40},
+                                                   {64, 64, 20}};
     int t, k;
     if (p != P_O1_TABLE && p != P_O2_TABLE)
         return;
@@ -252,13 +253,15 @@ static void eng_defaults(int p)           /* TABLE turned to an engine: its own 
         return;
     for (k = 0; k < 3; k++)
         weft_p[(p == P_O2_TABLE ? P_O2_E1 : P_O1_E1) + k] = D[t - ENG_PLUCK][k];
+    if (t == ENG_KIT)                    /* (the kit in its own tuning) */
+        weft_p[p == P_O2_TABLE ? P_O2_POS : P_O1_POS] = 64;
 }
 static const char *pname(int p)
 {
     static const char *const EN[NOSCT - ENG_PLUCK][3] = {
         {"DECAY", "PICK", "TONE"}, {"DECAY", "EXCITE", "BRIGHT"}, {"MIX", "SUB", "DRIFT"}, {"SHAPE", "FOLD", "SUB"},
         {"BITS", "ARP", "NOISE"}, {"WAVE", "SPREAD", "DETUNE"}, {"TINE", "BARK", "DECAY"},
-        {"ODD/EVEN", "STRETCH", "SHIMMER"}, {"BREATH", "SIZE", "SOFT"}};
+        {"ODD/EVEN", "STRETCH", "SHIMMER"}, {"BREATH", "SIZE", "SOFT"}, {"DECAY", "SNAP", "HUMAN"}};
     if (p >= P_O1_E1 && p <= P_O2_E3) {
         int o = p >= P_O2_E1, t = weft_p[o ? P_O2_TABLE : P_O1_TABLE];
         return t >= ENG_PLUCK && t < NOSCT ? EN[t - ENG_PLUCK][(p - P_O1_E1) % 3] : PI[p].name;
@@ -308,6 +311,12 @@ static void param_text(int p, int v, char *b, int short_dest)
     b[0] = 0;
     if ((p == P_O1_POS || p == P_O2_POS) && weft_p[p == P_O2_POS ? P_O2_TABLE : P_O1_TABLE] == ENG_CHORD) {
         text_cat(b, eng_chord_name((float)v / 127.0f));   /* CHORD's POSITION: the chord */
+        return;
+    }
+    if ((p == P_O1_POS || p == P_O2_POS) && weft_p[p == P_O2_POS ? P_O2_TABLE : P_O1_TABLE] == ENG_KIT) {
+        int st = (v - 64) * 12 / 64;     /* DRUM KIT's POSITION: its tuning, in semitones */
+        signed_text(st, b);
+        text_cat(b, " ST");
         return;
     }
     if (p >= P_O1_E1 && p <= P_O2_E3) {  /* PHASE's SHAPE and CHIP's ARP by name */
@@ -405,7 +414,7 @@ static void param_text(int p, int v, char *b, int short_dest)
 
 /* ------------------------------------------------------------ presets --- */
 /* 64 factory sounds (each the defaults with a few values changed) and 64 of the player's (SAVE + white key) */
-#define NFACTORY 64
+#define NFACTORY 80
 #define NUSER 64
 /* the presets in turn: Loom's 128 (its 8 banks of 16; program change 0..127 picks them), Weft's own 16, the
  * player's 16 */
@@ -617,6 +626,52 @@ static const factory_t FACTORY[NFACTORY] = {
                         P_E2 + E_SUS, 20, P_E1 + E_SUS, 115, P_E1 + E_REL, 30, P_RV_MIX, 15, END}},
     {"WOODEN MALLETS", {P_O1_TABLE, ENG_RESO, P_O1_E1, 45, P_O1_E2, 0, P_O1_E3, 35, P_O1_POS, 28, P_MX_O2, 0, KEYS(70, 0, 70), P_F1_CUT, 110, P_DL_MIX, 25, P_DL_TIME, 4, P_DL_FB, 40,
                         P_RV_MIX, 55, END}},
+    /* (0.12) DRUM KIT presets 65-72, odd noises and foley 73-80 */
+#define KIT(dec, snap, hum, tune) P_O1_TABLE, ENG_KIT, P_O1_E1, dec, P_O1_E2, snap, P_O1_E3, hum, P_O1_POS, tune, \
+    P_MX_O2, 0, P_MX_DRIVE, 0, P_V_VOICES, NVOICE, P_V_DRIFT, 0, P_F1_CUT, 127, P_F1_RES, 0, P_F1_ENV, 0, P_F1_KEY, 0, \
+    P_E1 + E_ATK, 0, P_E1 + E_DEC, 127, P_E1 + E_SUS, 127, P_E1 + E_REL, 90
+#define LFO(n, sh, rate, dst, dep) P_L1 + 8 * (n) + L_SHAPE, sh, P_L1 + 8 * (n) + L_RATE, rate, \
+    P_L1 + 8 * (n) + L_DEST, dst, P_L1 + 8 * (n) + L_DEPTH, dep
+#define ARP(mode, div, oct, chance) P_A_ON, 1, P_A_MODE, mode, P_A_DIV, div, P_A_OCT, oct, P_A_CHANCE, chance
+    {"909 KIT", {KIT(64, 64, 0, 64), P_RV_MIX, 15, P_RV_SIZE, 40, END}},
+    {"HAND DRUMS", {KIT(64, 50, 40, 64), P_RV_MIX, 35, P_RV_SIZE, 60, P_MX_SPREAD, 90, END}},
+    {"DEEP ROOM KIT", {KIT(85, 50, 20, 56), P_RV_MIX, 65, P_RV_SIZE, 100, P_RV_PRE, 20, P_RV_TONE, 45, END}},
+    {"LOFI BEATS", {KIT(55, 75, 25, 60), P_F1_CUT, 92, P_LO_BITS, 50, P_LO_RATE, 30, P_TP_WOW, 30, P_TP_SAT, 50,
+                    P_RV_MIX, 20, END}},
+    {"DUB PERCUSSION", {KIT(64, 60, 30, 64), P_DL_MIX, 60, P_DL_TIME, 3, P_DL_FB, 70, P_DL_TONE, 40, P_RV_MIX, 40,
+                        END}},
+    {"DRUM CIRCLE", {KIT(60, 50, 70, 64), ARP(AM_RANDOM, 3, 0, 75), P_A_LATCH, 1, P_A_SWING, 30, P_RV_MIX, 40,
+                     END}},
+    {"TABLA DREAMS", {KIT(95, 40, 45, 62), P_DL_MIX, 30, P_DL_TIME, 4, P_DL_FB, 45, P_RV_MIX, 70, P_RV_SIZE, 110,
+                      P_CH_MIX, 30, END}},
+    {"GHOST KIT", {KIT(110, 20, 30, 48), P_F1_TYPE, F1_LP24, P_F1_CUT, 72, P_DL_MIX, 40, P_DL_TIME, 5, P_DL_FB, 60,
+                   P_RV_MIX, 95, P_RV_SIZE, 122, END}},
+    {"RAIN ON GLASS", {P_O1_TABLE, ENG_RESO, P_O1_E1, 30, P_O1_E2, 0, P_O1_E3, 90, P_O1_POS, 120, P_MX_O2, 0,
+                       KEYS(40, 0, 40), ARP(AM_RANDOM, 5, 3, 35), P_A_LATCH, 1, P_V_VOICES, NVOICE, P_DL_MIX, 35,
+                       P_DL_TIME, 2, P_DL_FB, 40, P_RV_MIX, 70, P_RV_SIZE, 100, END}},
+    {"RADIO STATIC", {ENG1(ENG_CHIP, 40, 0, 90, 20), P_MX_O2, 0, P_MX_NOISE, 60, P_F1_TYPE, F1_BP, P_F1_CUT, 75,
+                      P_F1_RES, 70, LFO(0, LS_SH, 95, D_CUT1, 90), LFO(1, LS_DRIFT, 30, D_PITCH, 50), P_LO_BITS, 60,
+                      P_LO_RATE, 50, SLOW(5, 30), P_RV_MIX, 25, END}},
+    {"ALIEN CHATTER", {ENG1(ENG_VOX, 40, 90, 20, 50), P_MX_O2, 0, LFO(0, LS_SH, 90, D_O1_POS, 127),
+                       LFO(1, LS_SH, 80, D_PITCH, 40), MT(0, MS_RAND, D_PITCH, 30), KEYS(80, 90, 40), P_DL_MIX, 40,
+                       P_DL_MODE, DLM_PING, P_DL_TIME, 1, P_DL_FB, 50, P_RV_MIX, 50, END}},
+    {"CREAKING HULL", {ENG1(ENG_PD, 90, 30, 0, 40), P_MX_O2, 0, P_O1_SEMI, -24, P_F1_TYPE, F1_BP, P_F1_CUT, 60,
+                       P_F1_RES, 90, LFO(0, LS_DRIFT, 20, D_O1_POS, 100), LFO(1, LS_DRIFT, 15, D_PITCH, 30),
+                       LFO(2, LS_DRIFT, 25, D_CUT1, 60), SLOW(60, 80), P_RV_MIX, 60, P_RV_SIZE, 90, END}},
+    {"BOWED SCRAP", {P_O1_TABLE, ENG_RESO, P_O1_E1, 100, P_O1_E2, 127, P_O1_E3, 110, P_O1_POS, 75, P_MX_O2, 0,
+                     P_MX_RING, 40, LFO(0, LS_DRIFT, 35, D_O1_POS, 70), LFO(1, LS_SH, 70, D_CUT1, 40),
+                     P_F1_TYPE, F1_HP, P_F1_CUT, 40, SLOW(50, 90), P_RV_MIX, 75, P_RV_SIZE, 115, END}},
+    {"HOLLOW WIND", {P_MX_O1, 0, P_MX_O2, 0, P_MX_NOISE, 110, P_NOISE_COL, 50, P_F1_TYPE, F1_BP, P_F1_CUT, 60,
+                     P_F1_RES, 95, P_F1_KEY, 127, LFO(0, LS_DRIFT, 25, D_CUT1, 90), LFO(1, LS_DRIFT, 15, D_LEVEL, 60),
+                     SLOW(100, 110), P_RV_MIX, 80, P_RV_SIZE, 120, END}},
+    {"BROKEN MACHINE", {KIT(50, 90, 127, 64), ARP(AM_RANDOM, 5, 1, 60), P_A_LATCH, 1, MT(0, MS_RAND, D_PITCH, 40),
+                        P_LO_BITS, 80, P_LO_RATE, 60, P_DL_MIX, 30, P_DL_TIME, 0, P_DL_FB, 60, END}},
+    {"BUBBLE STREAM", {P_O1_TABLE, 0, P_O1_POS, 0, P_MX_O2, 0, P_E3 + E_ATK, 0, P_E3 + E_DEC, 30, P_E3 + E_SUS, 0,
+                       P_E3 + E_DEST, D_PITCH, P_E3 + E_AMT, -40, KEYS(50, 0, 40), ARP(AM_RANDOM, 4, 2, 65),
+                       P_A_LATCH, 1, P_V_VOICES, NVOICE, P_DL_MIX, 30, P_DL_TIME, 1, P_RV_MIX, 60, END}},
+#undef KIT
+#undef LFO
+#undef ARP
 #undef ENG1
 #undef ENG2
 #undef KEYS
@@ -1556,6 +1611,186 @@ static void plot(float *y, int n, int32_t x0, int32_t y0, int32_t w, int32_t h, 
 
 static int sounding(void) { return eng_voices() > 0; }
 
+/* (0.12) each engine's own moving picture, 20 times a second on its OSC pages: what it is, played (the newest
+ * note's amp envelope and the time since it began), drifting slowly when nothing sounds */
+static void circ(int32_t cx, int32_t cy, int32_t rx, int32_t ry, uint16_t c)
+{
+    int i;
+    int32_t px = cx + rx, py = cy;
+    for (i = 1; i <= 24; i++) {
+        float a = 6.2831853f * (float)i / 24.0f;
+        int32_t qx = cx + (int32_t)(fm_cosf(a) * (float)rx), qy = cy + (int32_t)(fm_sinf(a) * (float)ry);
+        cv_line(px, py, qx, qy, c);
+        px = qx;
+        py = qy;
+    }
+}
+static float wrapf(float x) { return x - fm_floorf(x); }
+static void pic_engine(int o, int t, float pos, uint16_t c)
+{
+    float y[64], T = (float)(plat_ms() % 600000u) * 0.001f, s = weft_view.since;
+    float env = sounding() ? weft_view.env[0] : 0.0f, a = 0.2f + 0.8f * env;
+    float e1 = (float)weft_p[o ? P_O2_E1 : P_O1_E1] / 127.0f, e2 = (float)weft_p[o ? P_O2_E2 : P_O1_E2] / 127.0f;
+    float e3 = (float)weft_p[o ? P_O2_E3 : P_O1_E3] / 127.0f;
+    int i, k;
+    switch (t) {
+    case ENG_FM: {                       /* the modulator circling the carrier; the wave it makes */
+        float ratio = ENG_RATIO[(uint32_t)weft_p[o ? P_O2_RATIO : P_O1_RATIO] % NRATIO];
+        float an = 6.2831853f * wrapf(T * 0.25f * ratio), d = 20.0f + pos * 10.0f * a;
+        int32_t mx = 52 + (int32_t)(fm_cosf(an) * d), my = 46 + (int32_t)(fm_sinf(an) * d * 0.7f);
+        circ(52, 46, 12, 12, c);
+        cv_line(52, 46, mx, my, C_DIM);
+        circ(mx, my, 6, 6, C_HI);
+        if (weft_p[o ? P_O2_FB : P_O1_FB])
+            circ(mx, my - 9, 4, 3, C_GRAY);
+        for (i = 0; i < 64; i++) {
+            float ph = (float)i / 63.0f * 2.0f;
+            y[i] = fm_sinf(6.2831853f * ph + pos * pos * 6.0f * a * fm_sinf(6.2831853f * (ph * ratio + T * 0.2f))) * 0.9f;
+        }
+        plot(y, 64, 100, 16, 130, 60, c);
+        break;
+    }
+    case ENG_PLUCK: {                    /* the string between its pegs, shaking as it was plucked */
+        float pk = 0.08f + 0.42f * e2, dec = fm_exp2f(-s * 3.0f / (0.2f + e1 * 3.0f)), amp = 18.0f * env * dec;
+        int32_t px = 16, py = 46;
+        for (i = 1; i <= 48; i++) {
+            float u = (float)i / 48.0f, v = 0.0f;
+            for (k = 1; k <= 5; k++)
+                v += fm_sinf(3.14159f * (float)k * u) * fm_sinf(3.14159f * (float)k * pk) / (float)(k * k)
+                     * fm_cosf(6.2831853f * wrapf(T * 1.7f * (float)k));
+            {
+                int32_t qx = 16 + i * 208 / 48, qy = 46 - (int32_t)(v * (amp + 1.5f) * 1.6f);
+                cv_line(px, py, qx, qy, c);
+                px = qx;
+                py = qy;
+            }
+        }
+        cv_rect(12, 40, 4, 13, C_GRAY);
+        cv_rect(224, 40, 4, 13, C_GRAY);
+        cv_rect(16 + (int32_t)(pk * 208.0f) - 1, 58, 3, 6, C_HI);
+        break;
+    }
+    case ENG_RESO: {                     /* four bars, each ringing at its partial; a ripple from the strike */
+        for (k = 0; k < 4; k++) {
+            float r = eng_res_ratio(pos, k), w = 150.0f / fm_sqrtf(r) + 10.0f;
+            float ring = env * fm_exp2f(-s * (1.0f + (float)k) / (0.3f + e1 * 2.0f));
+            int32_t dy = (int32_t)(fm_sinf(6.2831853f * wrapf(T * 2.0f * fm_sqrtf(r))) * 4.0f * ring);
+            int32_t x0 = 120 - (int32_t)(w * 0.5f), yy = 20 + k * 14 + dy;
+            cv_rect(x0, yy, (int32_t)w, 6, k ? C_GRAY : c);
+            cv_rect(x0 + (int32_t)(w * 0.22f), yy + 6, 2, 3, C_DIM);
+            cv_rect(x0 + (int32_t)(w * 0.78f), yy + 6, 2, 3, C_DIM);
+        }
+        if (s < 0.6f && env > 0.01f)
+            circ(120, 40, (int32_t)(s * 160.0f), (int32_t)(s * 50.0f), C_DIM);
+        break;
+    }
+    case ENG_SAW:                        /* seven saws, drifting apart as far as POSITION spreads them */
+        for (k = 6; k >= 0; k--) {
+            static const float OFF[7] = {0.0f, -0.11f, -0.063f, -0.02f, 0.02f, 0.062f, 0.107f};
+            float sh = wrapf(T * OFF[k] * (0.3f + pos * 6.0f));
+            for (i = 0; i < 64; i++)
+                y[i] = (1.0f - 2.0f * wrapf((float)i / 63.0f * 2.0f + sh)) * (0.3f + 0.6f * a) * (k ? 0.8f : 1.0f);
+            plot(y, 64, 16, 14, 208, 64, k ? C_DIM : c);
+        }
+        break;
+    case ENG_PD: {                       /* a point round a circle, rushing and lingering as the phase is bent */
+        float ph = wrapf(T * 0.4f), kk = 0.5f - 0.49f * pos, p = ph < kk ? 0.5f * ph / kk : 0.5f + 0.5f * (ph - kk) / (1.0f - kk);
+        circ(46, 46, 26, 26, C_DIM);
+        cv_line(46, 46, 46 + (int32_t)(fm_cosf(6.2831853f * p) * 26.0f), 46 - (int32_t)(fm_sinf(6.2831853f * p) * 26.0f), c);
+        circ(46 + (int32_t)(fm_cosf(6.2831853f * p) * 26.0f), 46 - (int32_t)(fm_sinf(6.2831853f * p) * 26.0f), 3, 3, C_HI);
+        eng_frame(t, pos, MUT_OFF, 0.0f, y, 64, o);
+        for (i = 0; i < 64; i++)
+            y[i] *= 0.4f + 0.5f * a;
+        plot(y, 64, 96, 16, 132, 60, c);
+        cv_rect(96 + (int32_t)(ph * 132.0f), 16, 1, 60, C_GRAY);
+        break;
+    }
+    case ENG_CHIP: {                     /* a square on a coarse grid, scrolling; the arpeggio's four steps */
+        float duty = pos < 0.25f ? 0.125f : pos < 0.5f ? 0.25f : pos < 0.75f ? 0.5f : 0.75f, sc = T * 0.5f;
+        int32_t h = (int32_t)(10.0f + 16.0f * a), step = (int32_t)(T * 18.0f) & 3;
+        for (i = 0; i < 52; i++) {
+            float ph = wrapf((float)i / 13.0f + sc);
+            cv_rect(16 + i * 4, ph < duty ? 42 - h : 42, 4, h, (i & 1) ? c : C_GRAY);
+        }
+        for (k = 0; k < 4; k++)
+            cv_rect(16 + k * 14, 70, 10, 6, weft_p[o ? P_O2_E2 : P_O1_E2] >= 32 && k == step ? C_HI : C_DIM);
+        break;
+    }
+    case ENG_CHORD:                      /* its four voices, each a line at its own pitch */
+        for (k = 0; k < 4; k++) {
+            float m = eng_chord_ratio(pos, k);
+            for (i = 0; i < 64; i++)
+                y[i] = fm_sinf(6.2831853f * ((float)i / 63.0f * m * 1.5f + T * 0.15f * m)) * (0.3f + 0.6f * a);
+            plot(y, 64, 16, 14 + k * 14, 150, 18, k ? C_GRAY : c);
+        }
+        cv_text(176, 40, &FONT_XS, eng_chord_name(pos), c);
+        break;
+    case ENG_EP: {                       /* the tine, struck from below, swinging and settling */
+        float dec = fm_exp2f(-s * (0.4f + (1.0f - e3) * 3.0f)), sw = fm_cosf(6.2831853f * wrapf(T * 3.0f)) * 22.0f * env * dec;
+        int32_t px = 24, py = 46;
+        cv_rect(14, 36, 10, 20, C_GRAY);
+        for (i = 1; i <= 32; i++) {
+            float u = (float)i / 32.0f;
+            int32_t qx = 24 + i * 6, qy = 46 - (int32_t)(sw * u * u);
+            cv_line(px, py, qx, qy, c);
+            cv_line(px, py + 1, qx, qy + 1, c);
+            px = qx;
+            py = qy;
+        }
+        cv_rect(150, s < 0.08f ? 52 : 64, 16, 8, s < 0.08f ? C_HI : C_DIM);   /* (the hammer) */
+        break;
+    }
+    case ENG_ADD:                        /* eight harmonics, each a bar, shimmering */
+        for (k = 0; k < 8; k++) {
+            float h = (float)(k + 1), br = pos * pos * 3.0f + 0.05f, am = fm_exp2f(-(h - 1.0f) / br * 1.5f), odd = (k & 1) ? 0.0f : 1.0f;
+            int32_t hh;
+            am *= e1 < 0.5f ? (odd + (1.0f - odd) * e1 * 2.0f) : ((1.0f - odd) + odd * (2.0f - e1 * 2.0f));
+            am *= k ? 1.0f - e3 * 0.5f * (1.0f + fm_sinf(6.2831853f * wrapf(T * 0.21f * (1.0f + 0.37f * h) + 0.13f * h))) : 1.0f;
+            hh = (int32_t)(am * (0.4f + 0.6f * a) * 56.0f);
+            cv_rect(28 + k * 24 + (int32_t)(e2 * (float)k * 3.0f), 74 - hh, 14, hh + 1, k ? C_GRAY : c);
+        }
+        break;
+    case ENG_VOX: {                      /* the vowel's three formants as a spectrum, breathing; A E I O U */
+        static const float F[5][3] = {{800, 1150, 2900}, {350, 2000, 2800}, {270, 2140, 2950}, {450, 800, 2830}, {325, 700, 2700}};
+        static const float G[5][3] = {{1, 0.5f, 0.15f}, {1, 0.3f, 0.35f}, {1, 0.45f, 0.2f}, {1, 0.5f, 0.25f}, {1, 0.4f, 0.12f}};
+        static const char *const V[5] = {"A", "E", "I", "O", "U"};
+        float fp = pos * 3.999f, u, size = 0.75f + e2 * 0.6f;
+        int v0 = (int)fp, n = (int)(pos * 4.0f + 0.5f);
+        u = fp - (float)v0;
+        for (i = 0; i < 64; i++) {
+            float fr = 100.0f * fm_exp2f((float)i / 63.0f * 5.3f), m = 0.0f;
+            for (k = 0; k < 3; k++) {
+                float fk = (F[v0][k] + (F[v0 + 1][k] - F[v0][k]) * u) * size, gk = G[v0][k] + (G[v0 + 1][k] - G[v0][k]) * u;
+                float d = fm_log2f(fr / fk) * 5.0f;
+                m += gk / (1.0f + d * d);
+            }
+            y[i] = 2.0f * fm_clampf(m * (0.5f + 0.4f * a + 0.05f * fm_sinf(6.2831853f * wrapf(T * 0.7f + (float)i * 0.03f))), 0.0f, 1.0f) - 1.0f;
+        }
+        plot(y, 64, 16, 14, 160, 62, c);
+        for (k = 0; k < 5; k++)
+            cv_text(190 + (k % 3) * 14, 20 + (k / 3) * 20, &FONT_XS, V[k], k == n ? c : C_DIM);
+        break;
+    }
+    case ENG_KIT: {                      /* the drum's head rippling from the hit; the 24 drums, the one played lit */
+        int d = weft_view.note % NDRUM;
+        cv_line(26, 40, 26, 66, C_GRAY);
+        cv_line(114, 40, 114, 66, C_GRAY);
+        circ(70, 66, 44, 10, C_DIM);
+        circ(70, 40, 44, 12, c);
+        for (k = 0; k < 3; k++) {
+            float r = s * 90.0f - (float)k * 12.0f;
+            if (r > 2.0f && r < 44.0f && env > 0.01f)
+                circ(70, 40, (int32_t)r, (int32_t)(r * 0.27f), k ? C_DIM : C_HI);
+        }
+        for (k = 0; k < NDRUM; k++)
+            cv_rect(132 + (k % 12) * 8, 54 + (k / 12) * 10, 6, 8, k == d && sounding() ? C_HI : C_DIM);
+        cv_text(132, 22, &FONT_XS, eng_drum_name(d), sounding() ? c : C_GRAY);
+        break;
+    }
+    default: break;
+    }
+}
+
 static void pic_osc(int o, uint16_t c)   /* the table's frames in a stack, the one sounding lit */
 {
     float y[64];
@@ -1563,6 +1798,15 @@ static void pic_osc(int o, uint16_t c)   /* the table's frames in a stack, the o
     int mode = weft_p[o ? P_M2_MODE : P_M1_MODE];
     float amt = (float)weft_p[o ? P_M2_AMT : P_M1_AMT] / 127.0f;
     float pos = sounding() ? weft_view.pos[o] : (float)weft_p[base + 1] / 127.0f;
+    if (t >= ENG_FM) {                   /* (0.12) an engine: its own picture */
+        pic_engine(o, t, pos, c);
+        cv_text(8, 4, &FONT_XS, eng_table_name(t), C_WHITE);
+        if (mode)
+            cv_text(232 - text_w(&FONT_XS, MUT_NAME[mode]), 4, &FONT_XS, MUT_NAME[mode], c);
+        cv_rect(8, PIC_H - 8, 224, 2, C_LINE);
+        cv_rect(8 + (int32_t)(pos * 220.0f), PIC_H - 10, 4, 6, c);
+        return;
+    }
     for (f = 7; f >= 0; f--) {
         eng_frame(t, (float)f / 7.0f, MUT_OFF, 0.0f, y, 40, o);
         plot(y, 40, 30 + f * 7, 10 + (7 - f) * 5, 130, 30, C_LINE);
@@ -2320,7 +2564,8 @@ void app_frame(void)
     {                                    /* the moving pictures: 20 times a second while something sounds */
         uint8_t pic = PAGES[ui.page].pic;
         int live = pic == PIC_LFO || pic == PIC_VOICE || pic == PIC_ARP
-                   || ((pic == PIC_OSC || pic == PIC_ENV) && sounding());
+                   || ((pic == PIC_OSC || pic == PIC_ENV) && sounding())
+                   || (pic == PIC_OSC && weft_p[PAGES[ui.page].inst ? P_O2_TABLE : P_O1_TABLE] >= ENG_FM);
         if (live && now - ui.pic_at >= 50u)
             ui.redraw |= 2 | (pic == PIC_VOICE ? 4 : 0);
     }
