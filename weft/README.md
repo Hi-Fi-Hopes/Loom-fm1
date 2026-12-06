@@ -238,3 +238,12 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
   CATHEDRAL, SLOW BRASS SWELL, DISTANT STRINGS, MEMORY TAPE, UNDERWATER HYMN, WINTER LIGHT, HALO DRIFT, SUNKEN BELLS,
   WIND OVER WATER, ETERNAL CHORD, NIGHT BLOOM (the mod wheel opens its vowel). User slots start at preset 224.
 - ADDITIVE with STRETCH turns its partials by rotation instead of working out sines: about a third of the cost.
+- 0.13.1: the new pads were too heavy for the FM-1's processor (silence, fuzz, dropouts). Each now uses one of the
+  newer engines and a wavetable.
+
+## Faster sound code (0.13.2)
+
+- The loops that work out each sample (the voices' oscillators and filters, the newer engines, the drum kit, the
+  effects and the master) now run from the FM-1's internal RAM instead of the flash, so they no longer wait on the
+  flash's cache. The calculations are the same: the host renders are bit-identical to 0.13.1. About 21 KB of the
+  32 KB RAM code area is used.

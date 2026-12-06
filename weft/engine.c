@@ -3,6 +3,10 @@
  * filters, four envelopes a voice, four LFOs, the arpeggiator and the effects. Runs in the audio interrupt (app_render);
  * compiled apart at -O2 (fm1.toml o2). Float only, no double (the FM-1's FPU is single precision).
  * The wavetables, the mutators (Loom's warps), the filter and the effects come from Loom (../dsp.c). */
+/* (0.13.2) the per-sample loops run from RAM (PLAT_RAM_CODE: no flash cache misses): voice_block, fx_block, misc_run
+ * and kit_block. Every helper they use is inlined (the always_inline below); eng_render's once-a-block work stays in
+ * the flash and calls them through PLAT_FAR. The sound is unchanged (host renders bit-identical to 0.13.1). */
+#define inline inline __attribute__((always_inline))
 #include "weft.h"
 #include "fastmath.h"
 #include "wt_packed.h"                /* ../wavetables.h, packed: tools/pack_wt.py */
@@ -304,7 +308,7 @@ const char *eng_chip_arp_name(int v)
     return N[(uint32_t)v * 4u / 128u];
 }
 static inline float saw_bl(float ph, float dt) { return 1.0f - 2.0f * ph + blep(ph, dt); }
-static inline float misc_run(misc_t *s, const misc_c *c, int t, float inc)
+static PLAT_RAM_CODE float misc_run(misc_t *s, const misc_c *c, int t, float inc)
 {
     int k;
     float out = 0.0f;
@@ -610,7 +614,7 @@ void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o)
             misc_coefs(&c, &st, t, pos, ep, WEFT_SR / (float)n);
             if (t == ENG_SAW)
                 c.det = 0.0f;
-            s = misc_run(&st, &c, t, 1.0f / (float)n);
+            s = PLAT_FAR(misc_run)(&st, &c, t, 1.0f / (float)n);
         } else if (t == ENG_PLUCK) {     /* the string at its pluck: a bend at PICK */
             float pk = 0.08f + 0.42f * u7(weft_p[o ? P_O2_E2 : P_O1_E2]);
             s = ph < pk ? ph / pk : (1.0f - ph) / (1.0f - pk);
@@ -762,7 +766,7 @@ static __attribute__((noinline)) void kit_prep(kit_t *s, float pos, const float 
         c->gain *= LV[(v % 10 + 10) % 10];
     }
 }
-static __attribute__((noinline)) void kit_block(kit_t *s, float *o, int m)
+static PLAT_RAM_CODE __attribute__((noinline)) void kit_block(kit_t *s, float *o, int m)
 {                                        /* a sub-block of the drum at once; each part only while it is heard */
     const kit_c *c = &s->c;
     const drum_t *d = &DRUMS[s->drum % NDRUM];
@@ -1784,7 +1788,7 @@ static void fx_coefs(fxc_t *c)
     c->width = (float)weft_p[P_WIDTH] * (1.0f / 64.0f);
 }
 
-static void fx_sample(const fxc_t *c, float *l, float *r)
+static PLAT_RAM_CODE void fx_sample(const fxc_t *c, float *l, float *r)
 {
     float x = *l, y = *r, in, wl, wr;
     int i;
@@ -2054,6 +2058,116 @@ static void voice_mods(const voice_t *x, float *md)
     }
 }
 
+typedef struct {        /* (0.13.2) a voice's sub-block, for voice_block */
+    float inc1, inc2, inc3, l1, l2, l3, ring, ma1, ma2, rat1, rat2, fb1, fb2, ix1, ix2, p1, p2, lvl_n, ncol, drive, drive_n, g1, k1, g2, f2_k, a0, da, pan;
+    float per[2], loss[2], eo1[2];
+    int v, s1, s2, w3, m1, m2, t1, t2, mip1, mip2, f1_open, f1t, f2t, route;
+    reso_c rc[2];
+    misc_c mc[2];
+} vb_t;
+
+/* the voice's sound, a sample at a time (from RAM: the hot loop) */
+static PLAT_RAM_CODE __attribute__((noinline)) void voice_block(vb_t *b, voice_t *x, int32_t *lr, uint32_t j, uint32_t m)
+{
+    float inc1 = b->inc1, inc2 = b->inc2, inc3 = b->inc3, l1 = b->l1, l2 = b->l2, l3 = b->l3, ring = b->ring, ma1 = b->ma1, ma2 = b->ma2, rat1 = b->rat1, rat2 = b->rat2, fb1 = b->fb1, fb2 = b->fb2, ix1 = b->ix1, ix2 = b->ix2, p1 = b->p1, p2 = b->p2, lvl_n = b->lvl_n, ncol = b->ncol, drive = b->drive, drive_n = b->drive_n, g1 = b->g1, k1 = b->k1, g2 = b->g2, f2_k = b->f2_k, a0 = b->a0, da = b->da, pan = b->pan;
+    int v = b->v, s1 = b->s1, s2 = b->s2, w3 = b->w3, m1 = b->m1, m2 = b->m2, t1 = b->t1, t2 = b->t2, mip1 = b->mip1, mip2 = b->mip2, f1_open = b->f1_open, f1t = b->f1t, f2t = b->f2t, route = b->route;
+    const float *per = b->per, *loss = b->loss;
+    float kb[2][SUB];
+    uint32_t i;
+            if (t1 == ENG_KIT)               /* DRUM KIT: its sub-block at once */
+                kit_block(&x->kt[0], kb[0], (int)m);
+            if (t2 == ENG_KIT)
+                kit_block(&x->kt[1], kb[1], (int)m);
+            for (i = j; i < j + m; i++) {
+                float sa, sb, sc, s, lp, bp, hp, y, y2, fm1, fm2;
+                x->ph1 = wrap1(x->ph1 + inc1);
+                x->ph2 = wrap1(x->ph2 + inc2);
+                x->ph3 = wrap1(x->ph3 + inc3);
+                sc = (l3 > 0.0f || s1 == MSRC_OSC3 || s2 == MSRC_OSC3) ? osc3(x->ph3, inc3, w3) : 0.0f;
+                fm1 = s1 == MSRC_OSC3 ? sc : x->out2;
+                fm2 = s2 == MSRC_OSC3 ? sc : x->out1;
+                sa = (l1 > 0.0f || ring > 0.0f || (m2 == MUT_FM && s2 == MSRC_OTHER))
+                         ? (t1 == ENG_FM ? fm_op(&x->fmo[0], mutate(x->ph1, m1, ma1, fm1), inc1, rat1, fb1, ix1)
+                            : t1 == ENG_PLUCK ? pluck_run(&x->pl[0], pl_buf[v][0], per[0], p1, loss[0])
+                            : t1 == ENG_RESO ? reso_out(&x->rs[0], &b->rc[0], b->eo1[0])
+                            : t1 == ENG_KIT ? kb[0][i - j]
+                            : t1 >= ENG_SAW ? misc_run(&x->ms[0], &b->mc[0], t1, inc1)
+                                         : wt_read(t1, mip1, p1, mutate(x->ph1, m1, ma1, fm1))) : 0.0f;
+                sb = (l2 > 0.0f || ring > 0.0f || (m1 == MUT_FM && s1 == MSRC_OTHER))
+                         ? (t2 == ENG_FM ? fm_op(&x->fmo[1], mutate(x->ph2, m2, ma2, fm2), inc2, rat2, fb2, ix2)
+                            : t2 == ENG_PLUCK ? pluck_run(&x->pl[1], pl_buf[v][1], per[1], p2, loss[1])
+                            : t2 == ENG_RESO ? reso_out(&x->rs[1], &b->rc[1], b->eo1[1])
+                            : t2 == ENG_KIT ? kb[1][i - j]
+                            : t2 >= ENG_SAW ? misc_run(&x->ms[1], &b->mc[1], t2, inc2)
+                                         : wt_read(t2, mip2, p2, mutate(x->ph2, m2, ma2, fm2))) : 0.0f;
+                if (m1 == MUT_FOLD)
+                    sa = fold(sa, ma1);
+                if (m2 == MUT_FOLD)
+                    sb = fold(sb, ma2);
+                x->out1 = sa;
+                x->out2 = sb;
+                x->out3 = sc;
+                s = sa * l1 + sb * l2 + sc * l3 + sa * sb * ring;
+                if (lvl_n > 0.0f) {
+                    x->ncol += (noise() - x->ncol) * ncol;
+                    s += x->ncol * lvl_n * (1.0f + 1.5f * (1.0f - ncol));
+                }
+                if (drive > 1.01f)
+                    s = fm_tanhf(s * drive) * drive_n;
+                if (f1_open) {           /* (a drum kit through a filter wide open: straight through) */
+                    y = s;
+                } else if (f1t == F1_LADDER) {
+                    lp = bp = hp = 0.0f;
+                    y = ladder(&x->f1a, &x->f1b, g1, (2.0f - k1) * 2.0f, s);
+                } else {
+                svf(&x->f1a, g1, k1, s, &lp, &bp, &hp);
+                switch (f1t) {
+                case F1_LP24: {
+                    float lp2, bp2, hp2;
+                    svf(&x->f1b, g1, fm_maxf(k1, 1.0f), lp, &lp2, &bp2, &hp2);
+                    y = lp2;
+                    break;
+                }
+                case F1_BP: y = bp; break;
+                case F1_HP: y = hp; break;
+                case F1_NOTCH: y = lp + hp; break;
+                default: y = lp; break;
+                }
+                }
+                if (f2t != F2_OFF) {
+                    float in2 = route == ROUTE_PARALLEL ? s : y;
+                    svf(&x->f2, g2, f2_k, in2, &lp, &bp, &hp);
+                    y2 = f2t == F2_HP ? hp : f2t == F2_BP ? bp : lp;
+                    y = route == ROUTE_PARALLEL ? (y + y2) * 0.6f : y2;
+                }
+                a0 += da;
+                y *= a0 * 0.4f;
+                lr[2 * i] += (int32_t)(y * (1.0f - pan) * 8388607.0f);
+                lr[2 * i + 1] += (int32_t)(y * (1.0f + pan) * 8388607.0f);
+            }
+}
+
+/* the effects and the master's soft clip, a sample at a time (from RAM) */
+static PLAT_RAM_CODE __attribute__((noinline)) void fx_block(const fxc_t *c, int32_t *lr, uint32_t j, uint32_t m, float gain)
+{
+    uint32_t i;
+    for (i = j; i < j + m; i++) {    /* the effects, the master's soft clip */
+        float l = (float)lr[2 * i] * (1.0f / 8388607.0f), r = (float)lr[2 * i + 1] * (1.0f / 8388607.0f);
+        fx_sample(c, &l, &r);
+        dc_l += (l - dc_l) * 0.0005f;
+        dc_r += (r - dc_r) * 0.0005f;
+        l = fm_tanhf((l - dc_l) * 1.1f);
+        r = fm_tanhf((r - dc_r) * 1.1f);
+        {
+            uint32_t w = weft_scope_w;
+            weft_scope[w & (SCOPE_N - 1u)] = (int16_t)((l + r) * 16383.0f);
+            weft_scope_w = w + 1u;
+        }
+        lr[2 * i] = (int32_t)(l * gain);
+        lr[2 * i + 1] = (int32_t)(r * gain);
+    }
+}
+
 void eng_render(int32_t *lr, uint32_t n, float gain)
 {
     uint32_t i, j;
@@ -2061,7 +2175,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     float o1_ratio, o2_ratio, o3_ratio, lvl1, lvl2, lvl3, lvln, ring, drive, drive_n, ncol, spread_pan;
     float f1_cut, f1_k, f1_env, f1_key, f1_lfo, f1_vel, f2_cut, f2_k, f2_env, f2_key, amp_lvl, amp_vel;
     float glide_c, bend_range, drift_amt, tune;
-    float m1_amt, m2_amt, pos1, pos2, scan1, scan2, rat1, rat2, fb1, fb2, eo[2][3], kb[2][SUB];
+    float m1_amt, m2_amt, pos1, pos2, scan1, scan2, rat1, rat2, fb1, fb2, eo[2][3];
     int t1, t2, m1, m2, s1, s2, w3, f1t, f2t, route, trans, f1_open;
     fxc_t fxc;
     take_queue();
@@ -2257,76 +2371,57 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                 l1 = fm_clampf(lvl1 + md[D_MIX1], 0.0f, 1.0f);
                 l2 = fm_clampf(lvl2 + md[D_MIX2], 0.0f, 1.0f);
                 l3 = fm_clampf(lvl3 + md[D_MIX3], 0.0f, 1.0f);
-                if (t1 == ENG_KIT)               /* DRUM KIT: its sub-block at once */
-                    kit_block(&x->kt[0], kb[0], (int)m);
-                if (t2 == ENG_KIT)
-                    kit_block(&x->kt[1], kb[1], (int)m);
-                for (i = j; i < j + m; i++) {
-                    float sa, sb, sc, s, lp, bp, hp, y, y2, fm1, fm2;
-                    x->ph1 = wrap1(x->ph1 + inc1);
-                    x->ph2 = wrap1(x->ph2 + inc2);
-                    x->ph3 = wrap1(x->ph3 + inc3);
-                    sc = (l3 > 0.0f || s1 == MSRC_OSC3 || s2 == MSRC_OSC3) ? osc3(x->ph3, inc3, w3) : 0.0f;
-                    fm1 = s1 == MSRC_OSC3 ? sc : x->out2;
-                    fm2 = s2 == MSRC_OSC3 ? sc : x->out1;
-                    sa = (l1 > 0.0f || ring > 0.0f || (m2 == MUT_FM && s2 == MSRC_OTHER))
-                             ? (t1 == ENG_FM ? fm_op(&x->fmo[0], mutate(x->ph1, m1, ma1, fm1), inc1, rat1, fb1, ix1)
-                                : t1 == ENG_PLUCK ? pluck_run(&x->pl[0], pl_buf[v][0], per[0], p1, loss[0])
-                                : t1 == ENG_RESO ? reso_out(&x->rs[0], &rc[0], eo[0][1])
-                                : t1 == ENG_KIT ? kb[0][i - j]
-                                : t1 >= ENG_SAW ? misc_run(&x->ms[0], &mc[0], t1, inc1)
-                                             : wt_read(t1, mip1, p1, mutate(x->ph1, m1, ma1, fm1))) : 0.0f;
-                    sb = (l2 > 0.0f || ring > 0.0f || (m1 == MUT_FM && s1 == MSRC_OTHER))
-                             ? (t2 == ENG_FM ? fm_op(&x->fmo[1], mutate(x->ph2, m2, ma2, fm2), inc2, rat2, fb2, ix2)
-                                : t2 == ENG_PLUCK ? pluck_run(&x->pl[1], pl_buf[v][1], per[1], p2, loss[1])
-                                : t2 == ENG_RESO ? reso_out(&x->rs[1], &rc[1], eo[1][1])
-                                : t2 == ENG_KIT ? kb[1][i - j]
-                                : t2 >= ENG_SAW ? misc_run(&x->ms[1], &mc[1], t2, inc2)
-                                             : wt_read(t2, mip2, p2, mutate(x->ph2, m2, ma2, fm2))) : 0.0f;
-                    if (m1 == MUT_FOLD)
-                        sa = fold(sa, ma1);
-                    if (m2 == MUT_FOLD)
-                        sb = fold(sb, ma2);
-                    x->out1 = sa;
-                    x->out2 = sb;
-                    x->out3 = sc;
-                    s = sa * l1 + sb * l2 + sc * l3 + sa * sb * ring;
-                    if (lvl_n > 0.0f) {
-                        x->ncol += (noise() - x->ncol) * ncol;
-                        s += x->ncol * lvl_n * (1.0f + 1.5f * (1.0f - ncol));
-                    }
-                    if (drive > 1.01f)
-                        s = fm_tanhf(s * drive) * drive_n;
-                    if (f1_open) {           /* (a drum kit through a filter wide open: straight through) */
-                        y = s;
-                    } else if (f1t == F1_LADDER) {
-                        lp = bp = hp = 0.0f;
-                        y = ladder(&x->f1a, &x->f1b, g1, (2.0f - k1) * 2.0f, s);
-                    } else {
-                    svf(&x->f1a, g1, k1, s, &lp, &bp, &hp);
-                    switch (f1t) {
-                    case F1_LP24: {
-                        float lp2, bp2, hp2;
-                        svf(&x->f1b, g1, fm_maxf(k1, 1.0f), lp, &lp2, &bp2, &hp2);
-                        y = lp2;
-                        break;
-                    }
-                    case F1_BP: y = bp; break;
-                    case F1_HP: y = hp; break;
-                    case F1_NOTCH: y = lp + hp; break;
-                    default: y = lp; break;
-                    }
-                    }
-                    if (f2t != F2_OFF) {
-                        float in2 = route == ROUTE_PARALLEL ? s : y;
-                        svf(&x->f2, g2, f2_k, in2, &lp, &bp, &hp);
-                        y2 = f2t == F2_HP ? hp : f2t == F2_BP ? bp : lp;
-                        y = route == ROUTE_PARALLEL ? (y + y2) * 0.6f : y2;
-                    }
-                    a0 += da;
-                    y *= a0 * 0.4f;
-                    lr[2 * i] += (int32_t)(y * (1.0f - pan) * 8388607.0f);
-                    lr[2 * i + 1] += (int32_t)(y * (1.0f + pan) * 8388607.0f);
+                {
+                    vb_t vb;
+                    vb.inc1 = inc1;
+                    vb.inc2 = inc2;
+                    vb.inc3 = inc3;
+                    vb.l1 = l1;
+                    vb.l2 = l2;
+                    vb.l3 = l3;
+                    vb.ring = ring;
+                    vb.ma1 = ma1;
+                    vb.ma2 = ma2;
+                    vb.rat1 = rat1;
+                    vb.rat2 = rat2;
+                    vb.fb1 = fb1;
+                    vb.fb2 = fb2;
+                    vb.ix1 = ix1;
+                    vb.ix2 = ix2;
+                    vb.p1 = p1;
+                    vb.p2 = p2;
+                    vb.lvl_n = lvl_n;
+                    vb.ncol = ncol;
+                    vb.drive = drive;
+                    vb.drive_n = drive_n;
+                    vb.g1 = g1;
+                    vb.k1 = k1;
+                    vb.g2 = g2;
+                    vb.f2_k = f2_k;
+                    vb.a0 = a0;
+                    vb.da = da;
+                    vb.pan = pan;
+                    vb.v = v;
+                    vb.s1 = s1;
+                    vb.s2 = s2;
+                    vb.w3 = w3;
+                    vb.m1 = m1;
+                    vb.m2 = m2;
+                    vb.t1 = t1;
+                    vb.t2 = t2;
+                    vb.mip1 = mip1;
+                    vb.mip2 = mip2;
+                    vb.f1_open = f1_open;
+                    vb.f1t = f1t;
+                    vb.f2t = f2t;
+                    vb.route = route;
+                    vb.per[0] = per[0]; vb.per[1] = per[1]; vb.loss[0] = loss[0]; vb.loss[1] = loss[1];
+                    vb.eo1[0] = eo[0][1]; vb.eo1[1] = eo[1][1];
+                    if (t1 == ENG_RESO) vb.rc[0] = rc[0];
+                    if (t2 == ENG_RESO) vb.rc[1] = rc[1];
+                    if (t1 >= ENG_SAW && t1 != ENG_KIT) vb.mc[0] = mc[0];
+                    if (t2 >= ENG_SAW && t2 != ENG_KIT) vb.mc[1] = mc[1];
+                    PLAT_FAR(voice_block)(&vb, x, lr, j, m);
                 }
             }
             if ((t1 == ENG_KIT || l1 <= 0.0f) && (t2 == ENG_KIT || l2 <= 0.0f) && (t1 == ENG_KIT || t2 == ENG_KIT)
@@ -2344,21 +2439,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
         if (newest >= 0)
             for (e = 0; e < NENV; e++)
                 weft_view.env[e] = vc[newest].env[e].lvl;
-        for (i = j; i < j + m; i++) {    /* the effects, the master's soft clip */
-            float l = (float)lr[2 * i] * (1.0f / 8388607.0f), r = (float)lr[2 * i + 1] * (1.0f / 8388607.0f);
-            fx_sample(&fxc, &l, &r);
-            dc_l += (l - dc_l) * 0.0005f;
-            dc_r += (r - dc_r) * 0.0005f;
-            l = fm_tanhf((l - dc_l) * 1.1f);
-            r = fm_tanhf((r - dc_r) * 1.1f);
-            {
-                uint32_t w = weft_scope_w;
-                weft_scope[w & (SCOPE_N - 1u)] = (int16_t)((l + r) * 16383.0f);
-                weft_scope_w = w + 1u;
-            }
-            lr[2 * i] = (int32_t)(l * gain);
-            lr[2 * i + 1] = (int32_t)(r * gain);
-        }
+        PLAT_FAR(fx_block)(&fxc, lr, j, m, gain);
     }
     if (!eng_voices())
         for (e = 0; e < NENV; e++)
