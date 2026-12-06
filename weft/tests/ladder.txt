@@ -3,7 +3,7 @@ wait 100
 midi 9E 29 7F
 midi 8E 29 00
 wait 30
-expect page 6
+expect page 8
 midi BE 15 41
 midi BE 15 41
 midi BE 15 41

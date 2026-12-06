@@ -9,7 +9,7 @@ midi 90 47 64
 midi 9E 2B 7F
 midi 8E 2B 00
 wait 20
-expect page 9
+expect page 11
 midi BE 15 41
 midi BE 15 41
 wait 20
@@ -108,7 +108,7 @@ expect p115 21
 midi 9E 2B 7F
 midi 8E 2B 00
 wait 20
-expect page 10
+expect page 12
 midi BE 15 41
 midi BE 15 41
 midi BE 15 41
@@ -129,112 +129,6 @@ midi 9E 2B 7F
 midi 8E 2B 00
 wait 20
 # FX 1..4: every value up
-midi 9E 30 7F
-midi 8E 30 00
-wait 20
-expect page 24
-midi BE 15 58
-midi BE 15 58
-midi BE 15 58
-midi BE 15 58
-midi BE 15 58
-midi BE 15 58
-midi BE 16 58
-midi BE 16 58
-midi BE 16 58
-midi BE 16 58
-midi BE 16 58
-midi BE 16 58
-midi BE 17 58
-midi BE 17 58
-midi BE 17 58
-midi BE 17 58
-midi BE 17 58
-midi BE 17 58
-midi BE 18 58
-midi BE 18 58
-midi BE 18 58
-midi BE 18 58
-midi BE 18 58
-midi BE 18 58
-midi BE 19 58
-midi BE 19 58
-midi BE 19 58
-midi BE 19 58
-midi BE 19 58
-midi BE 19 58
-midi BE 1A 58
-midi BE 1A 58
-midi BE 1A 58
-midi BE 1A 58
-midi BE 1A 58
-midi BE 1A 58
-midi BE 1B 58
-midi BE 1B 58
-midi BE 1B 58
-midi BE 1B 58
-midi BE 1B 58
-midi BE 1B 58
-midi BE 1C 58
-midi BE 1C 58
-midi BE 1C 58
-midi BE 1C 58
-midi BE 1C 58
-midi BE 1C 58
-wait 1500
-midi 9E 30 7F
-midi 8E 30 00
-wait 20
-expect page 25
-midi BE 15 58
-midi BE 15 58
-midi BE 15 58
-midi BE 15 58
-midi BE 15 58
-midi BE 15 58
-midi BE 16 58
-midi BE 16 58
-midi BE 16 58
-midi BE 16 58
-midi BE 16 58
-midi BE 16 58
-midi BE 17 58
-midi BE 17 58
-midi BE 17 58
-midi BE 17 58
-midi BE 17 58
-midi BE 17 58
-midi BE 18 58
-midi BE 18 58
-midi BE 18 58
-midi BE 18 58
-midi BE 18 58
-midi BE 18 58
-midi BE 19 58
-midi BE 19 58
-midi BE 19 58
-midi BE 19 58
-midi BE 19 58
-midi BE 19 58
-midi BE 1A 58
-midi BE 1A 58
-midi BE 1A 58
-midi BE 1A 58
-midi BE 1A 58
-midi BE 1A 58
-midi BE 1B 58
-midi BE 1B 58
-midi BE 1B 58
-midi BE 1B 58
-midi BE 1B 58
-midi BE 1B 58
-midi BE 1C 58
-midi BE 1C 58
-midi BE 1C 58
-midi BE 1C 58
-midi BE 1C 58
-midi BE 1C 58
-wait 1500
 midi 9E 30 7F
 midi 8E 30 00
 wait 20
@@ -263,6 +157,12 @@ midi BE 18 58
 midi BE 18 58
 midi BE 18 58
 midi BE 18 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
 midi BE 1A 58
 midi BE 1A 58
 midi BE 1A 58
@@ -286,6 +186,106 @@ midi 9E 30 7F
 midi 8E 30 00
 wait 20
 expect page 27
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 19 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+wait 1500
+midi 9E 30 7F
+midi 8E 30 00
+wait 20
+expect page 28
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 15 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 16 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 17 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 18 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1A 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1B 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+midi BE 1C 58
+wait 1500
+midi 9E 30 7F
+midi 8E 30 00
+wait 20
+expect page 29
 midi BE 15 58
 midi BE 15 58
 midi BE 15 58

@@ -38,7 +38,28 @@ static inline float env_time(int v)      /* 0..127 -> 1 ms .. ~8 s */
 static inline float midi_hz(float note) { return 440.0f * fm_exp2f((note - 69.0f) * (1.0f / 12.0f)); }
 
 /* ---------------------------------------------------------- wavetable --- */
-const char *eng_table_name(int t) { return WT_NAME[(uint32_t)t % WT_TABLES]; }
+const char *eng_table_name(int t)
+{
+    t = (int)((uint32_t)t % NOSCT);
+    return t == ENG_FM ? "FM" : WT_NAME[t];
+}
+const float ENG_RATIO[NRATIO] = {0.5f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 11.0f,
+                                 13.0f, 1.414f, 2.76f, 5.4f};
+
+/* the FM engine: a sine modulator (its own feedback) bends a sine carrier; the index is the oscillator's POSITION,
+ * held down where the sidebands would pass ~18 kHz */
+typedef struct { float ph, out; } fmop_t;
+static inline float fm_index(float pos, float hz, float ratio)
+{
+    float i = pos * pos * 8.0f, lim = (18000.0f / fm_maxf(hz, 20.0f) - 1.0f) / ratio - 1.0f;
+    return fm_clampf(i, 0.0f, fm_maxf(lim, 0.0f));
+}
+static inline float fm_op(fmop_t *m, float ph, float inc, float ratio, float fb, float index)
+{
+    m->ph = wrap1(m->ph + inc * ratio);
+    m->out = fm_sinf(6.2831853f * m->ph + fb * 3.0f * m->out);
+    return fm_sinf(6.2831853f * ph + index * m->out);
+}
 
 static inline int mip_for(float hz)      /* the richest band limit whose top harmonic stays under ~20 kHz */
 {
@@ -102,14 +123,20 @@ static inline float fold(float s, float amt)   /* a sine folder: soft at 0, more
     return fm_sin_pi(fm_clampf(s * (0.5f + amt * 3.5f), -8.0f, 8.0f) * 0.5f);
 }
 
-void eng_frame(int t, float pos, int mode, float amt, float *out, int n)
+void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o)
 {
     int i;
-    t = (int)((uint32_t)t % WT_TABLES);
+    float ratio = ENG_RATIO[(uint32_t)weft_p[o ? P_O2_RATIO : P_O1_RATIO] % NRATIO];
+    t = (int)((uint32_t)t % NOSCT);
     for (i = 0; i < n; i++) {
         float ph = (float)i / (float)n;
-        float fm = mode == MUT_FM ? fm_sinf(6.2831853f * ph) : 0.0f;
-        float s = wt_read(t, 0, pos, mutate(ph, mode, amt, fm));
+        float fm = mode == MUT_FM ? fm_sinf(6.2831853f * ph) : 0.0f, s;
+        if (t == ENG_FM) {               /* one cycle, the modulator in step (no feedback: a picture) */
+            float mp = mutate(ph, mode, amt, fm);
+            s = fm_sinf(6.2831853f * mp + pos * pos * 8.0f * fm_sinf(6.2831853f * ph * (ratio < 1.0f ? 1.0f : fm_floorf(ratio))));
+        } else {
+            s = wt_read(t, 0, pos, mutate(ph, mode, amt, fm));
+        }
         out[i] = mode == MUT_FOLD ? fold(s, amt) : s;
     }
 }
@@ -232,6 +259,7 @@ typedef struct {
     int32_t gate_left;                   /* samples until an arpeggiated note lets go (-1: held until note off) */
     float vel, pitch, pitch_target;      /* pitch in semitones (MIDI note numbers), glided */
     float ph1, ph2, ph3;
+    fmop_t fmo[2];                       /* the FM engine's modulators */
     float out1, out2, out3;              /* last samples (the FM mutators) */
     float scan_ph[2];                    /* each wavetable's own slow scan */
     float ncol;                          /* the noise's colour filter */
@@ -308,6 +336,7 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
             v->pitch = (float)note;
         if (fresh) {
             v->ph1 = v->ph2 = v->ph3 = 0.0f;
+            v->fmo[0] = v->fmo[1] = (fmop_t){0.0f, 0.0f};
             v->f1a = v->f1b = v->f2 = (svf_t){0.0f, 0.0f};
             for (e = 0; e < NENV; e++)
                 v->env[e].lvl = 0.0f;
@@ -1311,7 +1340,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     float o1_ratio, o2_ratio, o3_ratio, lvl1, lvl2, lvl3, lvln, ring, drive, drive_n, ncol, spread_pan;
     float f1_cut, f1_k, f1_env, f1_key, f1_lfo, f1_vel, f2_cut, f2_k, f2_env, f2_key, amp_lvl, amp_vel;
     float glide_c, bend_range, drift_amt, tune;
-    float m1_amt, m2_amt, pos1, pos2, scan1, scan2;
+    float m1_amt, m2_amt, pos1, pos2, scan1, scan2, rat1, rat2, fb1, fb2;
     int t1, t2, m1, m2, s1, s2, w3, f1t, f2t, route, trans;
     fxc_t fxc;
     take_queue();
@@ -1319,8 +1348,12 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     arp_block(n);
     for (e = 0; e < NENV; e++)
         env_coefs(&ec[e], &weft_p[P_E1 + 8 * e]);
-    t1 = (int)((uint32_t)weft_p[P_O1_TABLE] % WT_TABLES);
-    t2 = (int)((uint32_t)weft_p[P_O2_TABLE] % WT_TABLES);
+    t1 = (int)((uint32_t)weft_p[P_O1_TABLE] % NOSCT);
+    t2 = (int)((uint32_t)weft_p[P_O2_TABLE] % NOSCT);
+    rat1 = ENG_RATIO[(uint32_t)weft_p[P_O1_RATIO] % NRATIO];
+    rat2 = ENG_RATIO[(uint32_t)weft_p[P_O2_RATIO] % NRATIO];
+    fb1 = u7(weft_p[P_O1_FB]);
+    fb2 = u7(weft_p[P_O2_FB]);
     m1 = weft_p[P_M1_MODE];
     m2 = weft_p[P_M2_MODE];
     s1 = weft_p[P_M1_SRC];
@@ -1387,6 +1420,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
             voice_t *x = &vc[v];
             float md[ND], l1, l2, l3, a0, a1, da, pitch, inc1, inc2, inc3, p1, p2, ma1, ma2, g1, g2, oct, pan, lvl_n;
             int mip1, mip2;
+            float ix1 = 0.0f, ix2 = 0.0f, hz1 = 0.0f, hz2 = 0.0f;
             if (x->env[0].stage == ENV_IDLE)
                 continue;
             if (x->gate_left > 0) {      /* an arpeggiated note's gate */
@@ -1423,6 +1457,8 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                 float h3 = midi_hz(pitch + o3_ratio);
                 inc1 = h1 * INV_SR;
                 inc2 = h2 * INV_SR;
+                hz1 = h1;
+                hz2 = h2;
                 inc3 = fm_minf(h3 * INV_SR, 0.45f);
                 ma1 = fm_clampf(m1_amt + md[D_MUT1], 0.0f, 1.0f);
                 ma2 = fm_clampf(m2_amt + md[D_MUT2], 0.0f, 1.0f);
@@ -1441,6 +1477,10 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
             }
             p1 = fm_clampf(p1, 0.0f, 1.0f);
             p2 = fm_clampf(p2, 0.0f, 1.0f);
+            if (t1 == ENG_FM)
+                ix1 = fm_index(p1, hz1, rat1);
+            if (t2 == ENG_FM)
+                ix2 = fm_index(p2, hz2, rat2);
             if (v == newest) {
                 weft_view.pos[0] = p1;
                 weft_view.pos[1] = p2;
@@ -1470,9 +1510,11 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                     fm1 = s1 == MSRC_OSC3 ? sc : x->out2;
                     fm2 = s2 == MSRC_OSC3 ? sc : x->out1;
                     sa = (l1 > 0.0f || ring > 0.0f || (m2 == MUT_FM && s2 == MSRC_OTHER))
-                             ? wt_read(t1, mip1, p1, mutate(x->ph1, m1, ma1, fm1)) : 0.0f;
+                             ? (t1 == ENG_FM ? fm_op(&x->fmo[0], mutate(x->ph1, m1, ma1, fm1), inc1, rat1, fb1, ix1)
+                                             : wt_read(t1, mip1, p1, mutate(x->ph1, m1, ma1, fm1))) : 0.0f;
                     sb = (l2 > 0.0f || ring > 0.0f || (m1 == MUT_FM && s1 == MSRC_OTHER))
-                             ? wt_read(t2, mip2, p2, mutate(x->ph2, m2, ma2, fm2)) : 0.0f;
+                             ? (t2 == ENG_FM ? fm_op(&x->fmo[1], mutate(x->ph2, m2, ma2, fm2), inc2, rat2, fb2, ix2)
+                                             : wt_read(t2, mip2, p2, mutate(x->ph2, m2, ma2, fm2))) : 0.0f;
                     if (m1 == MUT_FOLD)
                         sa = fold(sa, ma1);
                     if (m2 == MUT_FOLD)

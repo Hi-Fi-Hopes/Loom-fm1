@@ -146,3 +146,15 @@ sustain, pressure for every note); channel 15 stays the Launchkey's. In the matr
 the note's own values; PRESS TO / SLIDE TO give each a quick route of its own (defaults: cutoff 1, OSC 1
 position). The MPE set-up is kept across presets, like the visuals; the two routes are saved with the sound.
 Outside MPE, CC 74 on any keyboard channel is the slide for every note.
+
+## FM engine and 16 more presets (0.9)
+
+Oscillators 1 and 2 have a TABLE past the 16 wavetables: FM. A sine modulator (its own FEEDBACK) bends a sine
+carrier; POSITION is the FM index, so everything that moves POSITION (SCAN, LFOs, envelopes, the matrix, MPE
+pressure) moves the brightness. Press the OSC pad again for OSC 1 FM / OSC 2 FM: RATIO (0.5 to 13, with 1.41,
+2.76 and 5.4 for bells) and FEEDBACK. The index is held down where its sidebands would pass ~18 kHz.
+The wavetables are now stored packed (each darker copy only as long as its harmonics need,
+tools/pack_wt.py -> wt_packed.h): the same sound in about 200 KB less flash.
+Chapmania 17-32 are new presets for FM and the ladder: FM E-PIANO, FM GLASS PAD, DEEP BELLS, LADDER DRIFT,
+LADDER BLOOM, FM DRONE, PRESSURE GLASS (MPE), FM CHOIR, BREATH FLUTE, METAL RAIN, MACRO MORPH, SOFT ACID,
+TINE STACK, SLOW BLOOM, NIGHT KEYS, VAPOR VOX. Page numbers after OSC 1 move up by one or two.

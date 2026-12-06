@@ -6,6 +6,9 @@
 
 #define WEFT_SR 44100.0f
 #define WEFT_TABLES 16           /* Loom's wavetables (../wavetables.h, tools/gen_tables.py) */
+/* (0.9) engines: the oscillators' TABLE goes on past the wavetables */
+enum { ENG_FM = WEFT_TABLES, NOSCT };
+#define NRATIO 18
 #define NVOICE 8                 /* voices kept; VOICES (the VOICE page) sets how many play, 6 at the start */
 #define NENV 4
 #define NLFO 4
@@ -56,6 +59,8 @@ enum {
     P_KEEP_END,                          /* (P_VIS_MODE .. here: not the sound's) */
     /* (0.7) the sound's own answer to pressure and slide (CC 74), per note with MPE */
     P_PRESS_DST = P_KEEP_END, P_PRESS_AMT, P_SLIDE_DST, P_SLIDE_AMT,
+    /* (0.9) the FM engine, each oscillator's: the modulator's ratio and its feedback (POSITION is the index) */
+    P_O1_RATIO, P_O1_FB, P_O2_RATIO, P_O2_FB,
     NPARAM
 };
 /* an envelope's and an LFO's own parameters, from its base */
@@ -136,5 +141,6 @@ void eng_isr_all_off(void);
 int eng_voices(void);                    /* voices sounding */
 int eng_held(void);                      /* notes held (or latched) for the arpeggiator */
 /* a single-cycle frame as the screen draws it: table t, position 0..1, mutator mode and amount 0..1; out[n] in -1..1 */
-void eng_frame(int t, float pos, int mode, float amt, float *out, int n);
+void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o);   /* o: oscillator 1 or 2 (0, 1) */
+extern const float ENG_RATIO[NRATIO];
 const char *eng_table_name(int t);

@@ -28,12 +28,12 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.8"
+#define WEFT_VERSION "0.9"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
        K_AMODE, K_ADIV, K_DTIME, K_TEMPO, K_OCT, K_SEMI, K_CENT, K_PCT, K_PHASE, K_VOICES,
-       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS, K_MTSRC, K_VIS, K_HUE };
+       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS, K_MTSRC, K_VIS, K_HUE, K_RATIO };
 typedef struct {
     const char *name;
     int8_t lo, hi, def;
@@ -51,9 +51,9 @@ typedef struct {
     {"SOURCE", 0, NMS - 1, MS_NONE, K_MTSRC}, {"DEST", 0, ND - 1, D_NONE, K_DEST}, {"AMOUNT", -64, 63, 0, K_SIGNED},       \
     {"VIA", 0, NMS - 1, MS_NONE, K_MTSRC}
 static const pinfo_t PI[NPARAM] = {
-    {"TABLE", 0, WEFT_TABLES - 1, 0, K_TABLE}, {"POSITION", 0, 127, 0, K_NUM}, {"SCAN", 0, 127, 0, K_NUM},
+    {"TABLE", 0, NOSCT - 1, 0, K_TABLE}, {"POSITION", 0, 127, 0, K_NUM}, {"SCAN", 0, 127, 0, K_NUM},
     {"SEMI", -24, 24, 0, K_SEMI}, {"FINE", -50, 50, 0, K_CENT},
-    {"TABLE", 0, WEFT_TABLES - 1, 10, K_TABLE}, {"POSITION", 0, 127, 40, K_NUM}, {"SCAN", 0, 127, 0, K_NUM},
+    {"TABLE", 0, NOSCT - 1, 10, K_TABLE}, {"POSITION", 0, 127, 40, K_NUM}, {"SCAN", 0, 127, 0, K_NUM},
     {"SEMI", -24, 24, 0, K_SEMI}, {"FINE", -50, 50, 7, K_CENT},
     {"WAVE", 0, NO3 - 1, O3_SINE, K_O3}, {"SEMI", -24, 24, -12, K_SEMI}, {"FINE", -50, 50, 0, K_CENT},
     {"COLOUR", 0, 127, 40, K_NUM},
@@ -100,6 +100,8 @@ static const pinfo_t PI[NPARAM] = {
     {"MPE", 0, 1, 0, K_ONOFF}, {"MEMBERS", 1, 13, 13, K_NUM}, {"NOTE BEND", 0, 96, 48, K_NUM},
     {"PRESS TO", 0, ND - 1, D_CUT1, K_DEST}, {"PRESS AMT", -64, 63, 24, K_SIGNED},
     {"SLIDE TO", 0, ND - 1, D_O1_POS, K_DEST}, {"SLIDE AMT", -64, 63, 40, K_SIGNED},
+    {"RATIO", 0, NRATIO - 1, 1, K_RATIO}, {"FEEDBACK", 0, 127, 0, K_NUM},
+    {"RATIO", 0, NRATIO - 1, 1, K_RATIO}, {"FEEDBACK", 0, 127, 0, K_NUM},
 };
 _Static_assert(sizeof PI / sizeof PI[0] == NPARAM, "a PI entry for every parameter");
 
@@ -163,7 +165,9 @@ typedef struct {
 #define MTP(k) P_MT + 4 * (k) + MT_SRC, P_MT + 4 * (k) + MT_DST, P_MT + 4 * (k) + MT_AMT, P_MT + 4 * (k) + MT_VIA
 static const page_t PAGES[] = {
     {"OSC 1", 0, FAM_OSC, PIC_OSC, 0, {P_O1_TABLE, P_O1_POS, P_O1_SCAN, P_O1_SEMI, P_O1_FINE, P_M1_MODE, P_M1_AMT, P_MX_O1}},
+    {"OSC 1 FM", 0, FAM_OSC, PIC_OSC, 0, {P_O1_TABLE, P_O1_POS, P_O1_RATIO, P_O1_FB, P_O1_SEMI, P_O1_FINE, P_O1_SCAN, P_MX_O1}},
     {"OSC 2", 1, FAM_OSC, PIC_OSC, 1, {P_O2_TABLE, P_O2_POS, P_O2_SCAN, P_O2_SEMI, P_O2_FINE, P_M2_MODE, P_M2_AMT, P_MX_O2}},
+    {"OSC 2 FM", 1, FAM_OSC, PIC_OSC, 1, {P_O2_TABLE, P_O2_POS, P_O2_RATIO, P_O2_FB, P_O2_SEMI, P_O2_FINE, P_O2_SCAN, P_MX_O2}},
     {"OSC 3", 2, FAM_OSC, PIC_OSC3, 0, {P_O3_WAVE, P_O3_SEMI, P_O3_FINE, P_MX_O3, P_MX_NOISE, P_NOISE_COL, P_MX_RING, PX_NONE}},
     {"MUTATE 1", 3, FAM_SHAPE, PIC_MUT, 0, {P_M1_MODE, P_M1_AMT, P_M1_SRC, P_MX_O1, P_O1_TABLE, P_O1_POS, P_O1_SCAN, P_O1_FINE}},
     {"MUTATE 2", 3, FAM_SHAPE, PIC_MUT, 1, {P_M2_MODE, P_M2_AMT, P_M2_SRC, P_MX_O2, P_O2_TABLE, P_O2_POS, P_O2_SCAN, P_O2_FINE}},
@@ -205,7 +209,7 @@ static const page_t PAGES[] = {
 #define PAD_NEXT 15
 static const uint8_t PAD_FAM[NPAD] = {FAM_OSC, FAM_OSC, FAM_OSC, FAM_SHAPE, FAM_SHAPE, FAM_FILT, FAM_FILT, FAM_FX,
                                       FAM_MOD, FAM_MOD, FAM_MTX, FAM_MTX, FAM_FX, FAM_SHAPE, FAM_PAGE, FAM_PAGE};
-static const char *const SUB_TITLE[] = {"OSCILLATOR 1", "OSCILLATOR 2", "OSCILLATOR 3", "MUTATOR 1", "MUTATOR 2",
+static const char *const SUB_TITLE[] = {"OSCILLATOR 1", "OSC 1: FM (TABLE FM)", "OSCILLATOR 2", "OSC 2: FM (TABLE FM)", "OSCILLATOR 3", "MUTATOR 1", "MUTATOR 2",
                                         "MIXER", "FILTER 1", "FILTER 2", "AMP", "ARPEGGIATOR", "ARP RHYTHM", "ENVELOPE 1 / AMP",
                                         "ENVELOPE 2 / FILTERS", "ENVELOPE 3", "ENVELOPE 4", "LFO 1 / FILTER 1",
                                         "LFO 2", "LFO 3", "LFO 4", "MATRIX SLOTS 1 AND 2",
@@ -293,6 +297,17 @@ static void param_text(int p, int v, char *b, int short_dest)
     case K_AVEL: text_cat(b, AV_NAME[(uint32_t)v % NAV]); break;
     case K_MTSRC: text_cat(b, MS_NAME[(uint32_t)v % NMS]); break;
     case K_VIS: text_cat(b, VIS_NAME[(uint32_t)v % NVIS]); break;
+    case K_RATIO: {                      /* 1.414 -> "1.41" */
+        int32_t r = (int32_t)(ENG_RATIO[(uint32_t)v % NRATIO] * 100.0f + 0.5f);
+        int_text(r / 100, b + text_len(b));
+        if (r % 100) {
+            text_cat(b, ".");
+            if (r % 100 < 10)
+                text_cat(b, "0");
+            int_text(r % 10 ? r % 100 : r % 100 / 10, b + text_len(b));
+        }
+        break;
+    }
     case K_HUE:
         if (v)
             int_text(v, b);
@@ -327,8 +342,8 @@ static void param_text(int p, int v, char *b, int short_dest)
 }
 
 /* ------------------------------------------------------------ presets --- */
-/* 16 factory sounds (each the defaults with a few values changed) and 16 of the player's (SAVE + white key) */
-#define NFACTORY 16
+/* 32 factory sounds (each the defaults with a few values changed) and 16 of the player's (SAVE + white key) */
+#define NFACTORY 32
 #define NUSER 16
 /* the presets in turn: Loom's 128 (its 8 banks of 16; program change 0..127 picks them), Weft's own 16, the
  * player's 16 */
@@ -392,6 +407,64 @@ static const factory_t FACTORY[NFACTORY] = {
     {"DEEP SPACE", {P_O1_TABLE, 11, P_O1_SCAN, 20, P_O2_TABLE, 10, P_O2_SCAN, 12, P_O2_FINE, -9, P_F1_TYPE, F1_LP24,
                     P_F1_CUT, 65, P_E1 + E_ATK, 100, P_E1 + E_SUS, 127, P_E1 + E_REL, 115, P_RV_MIX, 110, P_RV_SIZE, 127,
                     P_RV_MOD, 90, P_RV_SHIM, 60, P_RV_PRE, 30, P_RV_LOCUT, 30, P_CH_MIX, 60, P_V_DRIFT, 50, END}},
+    /* (0.9) the FM engine and the ladder: 17-32 */
+#define MT(k, s, d, amt) P_MT + 4 * (k) + MT_SRC, s, P_MT + 4 * (k) + MT_DST, d, P_MT + 4 * (k) + MT_AMT, amt
+    {"FM E-PIANO", {P_O1_TABLE, ENG_FM, P_O1_POS, 55, P_O1_RATIO, 1, P_O2_TABLE, ENG_FM, P_O2_RATIO, 14, P_O2_POS, 30,
+                    P_MX_O2, 25, P_E3 + E_ATK, 0, P_E3 + E_DEC, 60, P_E3 + E_SUS, 20, P_E3 + E_DEST, D_O1_POS,
+                    P_E3 + E_AMT, 30, P_F1_VEL, 40, P_E1 + E_ATK, 0, P_E1 + E_DEC, 90, P_E1 + E_SUS, 30, P_E1 + E_REL, 60,
+                    P_CH_MIX, 60, P_CH_RATE, 25, P_RV_MIX, 40, END}},
+    {"FM GLASS PAD", {P_O1_TABLE, ENG_FM, P_O1_RATIO, 3, P_O1_POS, 40, P_O1_SCAN, 20, P_O2_TABLE, 5, P_O2_POS, 70,
+                      P_MX_O2, 70, P_O2_FINE, 8, P_E1 + E_ATK, 85, P_E1 + E_SUS, 120, P_E1 + E_REL, 100, P_F1_CUT, 85,
+                      P_RV_MIX, 85, P_RV_SIZE, 115, P_DL_MIX, 30, P_DL_TIME, 6, P_DL_FB, 55, P_V_DRIFT, 30, END}},
+    {"DEEP BELLS", {P_O1_TABLE, ENG_FM, P_O1_RATIO, 16, P_O1_POS, 70, P_E3 + E_ATK, 0, P_E3 + E_DEC, 85, P_E3 + E_SUS, 0,
+                    P_E3 + E_DEST, D_O1_POS, P_E3 + E_AMT, 35, P_O1_POS, 30, P_MX_O2, 0, P_E1 + E_ATK, 0, P_E1 + E_DEC, 105,
+                    P_E1 + E_SUS, 0, P_E1 + E_REL, 105, P_RV_MIX, 80, P_RV_SIZE, 110, P_RV_SHIM, 40, P_DL_MIX, 25, END}},
+    {"LADDER DRIFT", {P_O1_TABLE, 0, P_O1_POS, 100, P_O2_TABLE, 0, P_O2_POS, 100, P_O2_FINE, 14, P_MX_O2, 80,
+                      P_F1_TYPE, F1_LADDER, P_F1_CUT, 50, P_F1_RES, 85, P_L1 + L_SHAPE, LS_DRIFT, P_L1 + L_RATE, 25,
+                      P_F1_LFO, 35, P_E1 + E_ATK, 60, P_E1 + E_SUS, 115, P_E1 + E_REL, 90, P_RV_MIX, 65, P_CH_MIX, 40, END}},
+    {"LADDER BLOOM", {P_O1_TABLE, 1, P_M1_MODE, MUT_PWM, P_M1_AMT, 30, P_O2_TABLE, 1, P_O2_FINE, -10, P_MX_O2, 80,
+                      P_F1_TYPE, F1_LADDER, P_F1_CUT, 35, P_F1_RES, 70, P_F1_ENV, 35, P_E2 + E_ATK, 100, P_E2 + E_DEC, 110,
+                      P_E2 + E_SUS, 70, P_E1 + E_ATK, 90, P_E1 + E_SUS, 120, P_E1 + E_REL, 100, P_RV_MIX, 75, END}},
+    {"FM DRONE", {P_O1_TABLE, ENG_FM, P_O1_RATIO, 0, P_O1_POS, 50, P_O1_FB, 40, P_O2_TABLE, ENG_FM, P_O2_RATIO, 17,
+                  P_O2_POS, 20, P_MX_O2, 40, P_L1 + L_SHAPE, LS_DRIFT, P_L1 + L_RATE, 12, P_L1 + L_DEST, D_O1_POS,
+                  P_L1 + L_DEPTH, 50, P_L2 + L_RATE, 8, P_L2 + L_DEST, D_O2_POS, P_L2 + L_DEPTH, 40, P_E1 + E_ATK, 100,
+                  P_E1 + E_SUS, 127, P_E1 + E_REL, 115, P_F1_CUT, 75, P_RV_MIX, 95, P_RV_SIZE, 120, P_RV_MOD, 70, END}},
+    {"PRESSURE GLASS", {P_O1_TABLE, ENG_FM, P_O1_RATIO, 3, P_O1_POS, 20, P_O2_TABLE, 5, P_MX_O2, 50, P_PRESS_DST, D_O1_POS,
+                        P_PRESS_AMT, 45, P_SLIDE_DST, D_CUT1, P_SLIDE_AMT, 35, P_F1_CUT, 70, P_E1 + E_ATK, 30,
+                        P_E1 + E_SUS, 110, P_E1 + E_REL, 80, P_RV_MIX, 70, P_DL_MIX, 25, END}},
+    {"FM CHOIR", {P_O1_TABLE, ENG_FM, P_O1_RATIO, 1, P_O1_POS, 25, P_O1_FB, 50, P_O2_TABLE, 6, P_O2_POS, 60, P_MX_O2, 70,
+                  P_F1_TYPE, F1_LADDER, P_F1_CUT, 70, P_F1_RES, 20, P_E1 + E_ATK, 70, P_E1 + E_SUS, 115, P_E1 + E_REL, 85,
+                  P_CH_MIX, 80, P_RV_MIX, 70, P_V_DRIFT, 40, END}},
+    {"BREATH FLUTE", {P_O1_TABLE, ENG_FM, P_O1_RATIO, 1, P_O1_POS, 15, P_MX_O2, 0, P_MX_NOISE, 25, P_NOISE_COL, 70,
+                      P_F1_TYPE, F1_LADDER, P_F1_CUT, 78, P_F1_RES, 20, P_L1 + L_SHAPE, LS_SINE, P_L1 + L_RATE, 55,
+                      P_L1 + L_DEST, D_PITCH, P_L1 + L_DEPTH, 3, P_L1 + L_DLY, 70, P_L1 + L_FADE, 70, P_E1 + E_ATK, 35,
+                      P_E1 + E_SUS, 110, P_E1 + E_REL, 55, P_RV_MIX, 55, P_V_MODE, VM_LEGATO, P_V_GLIDE, 20, END}},
+    {"METAL RAIN", {P_A_ON, 1, P_A_MODE, AM_RANDOM, P_A_OCT, 2, P_A_GATE, 35, P_O1_TABLE, ENG_FM, P_O1_RATIO, 17,
+                    P_O1_POS, 75, P_MX_O2, 0, P_E1 + E_ATK, 0, P_E1 + E_DEC, 55, P_E1 + E_SUS, 0, P_E1 + E_REL, 60,
+                    P_DL_MIX, 55, P_DL_TIME, 2, P_DL_FB, 70, P_RV_MIX, 75, P_RV_SIZE, 110, END}},
+    {"MACRO MORPH", {P_O1_TABLE, ENG_FM, P_O1_RATIO, 3, P_O1_POS, 10, P_O2_TABLE, 11, P_O2_POS, 20, P_MX_O2, 70,
+                     MT(0, MS_MAC1, D_O1_POS, 50), MT(1, MS_MAC1, D_O2_POS, 50), MT(2, MS_MAC1, D_CUT1, 25), P_MAC, 30,
+                     P_F1_TYPE, F1_LADDER, P_F1_CUT, 60, P_F1_RES, 40, P_E1 + E_ATK, 60, P_E1 + E_SUS, 120,
+                     P_E1 + E_REL, 90, P_RV_MIX, 70, END}},
+    {"SOFT ACID", {P_V_MODE, VM_LEGATO, P_V_GLIDE, 35, P_O1_TABLE, 0, P_O1_POS, 100, P_MX_O2, 0, P_F1_TYPE, F1_LADDER,
+                   P_F1_CUT, 30, P_F1_RES, 105, P_F1_ENV, 45, P_E2 + E_ATK, 0, P_E2 + E_DEC, 60, P_E2 + E_SUS, 10,
+                   P_E1 + E_SUS, 110, P_DL_MIX, 45, P_DL_TIME, 3, P_DL_FB, 60, P_RV_MIX, 40, END}},
+    {"TINE STACK", {P_O1_TABLE, ENG_FM, P_O1_RATIO, 13, P_O1_POS, 35, P_E3 + E_ATK, 0, P_E3 + E_DEC, 35, P_E3 + E_SUS, 0,
+                    P_E3 + E_DEST, D_MIX1, P_E3 + E_AMT, 40, P_MX_O1, 40, P_O2_TABLE, 9, P_O2_POS, 40, P_MX_O2, 90,
+                    P_E1 + E_ATK, 0, P_E1 + E_DEC, 95, P_E1 + E_SUS, 20, P_E1 + E_REL, 75, P_CH_MIX, 50, P_RV_MIX, 50, END}},
+    {"SLOW BLOOM", {P_O1_TABLE, ENG_FM, P_O1_RATIO, 5, P_O1_POS, 10, P_L2 + L_SHAPE, LS_SINE, P_L2 + L_RATE, 5,
+                    P_L2 + L_DEST, D_O1_POS, P_L2 + L_DEPTH, 60, P_O2_TABLE, 10, P_MX_O2, 60, P_F1_TYPE, F1_LADDER,
+                    P_F1_CUT, 65, P_F1_RES, 30, P_E1 + E_ATK, 110, P_E1 + E_SUS, 127, P_E1 + E_REL, 115, P_RV_MIX, 100,
+                    P_RV_SIZE, 125, P_RV_SHIM, 55, P_RV_PRE, 25, END}},
+    {"NIGHT KEYS", {P_O1_TABLE, ENG_FM, P_O1_RATIO, 2, P_O1_POS, 45, P_O1_FB, 20, P_O2_TABLE, 14, P_MX_O2, 50,
+                    P_F1_TYPE, F1_LADDER, P_F1_CUT, 60, P_F1_RES, 40, P_F1_ENV, 20, P_F1_VEL, 40, P_E1 + E_ATK, 2,
+                    P_E1 + E_DEC, 85, P_E1 + E_SUS, 40, P_E1 + E_REL, 70, P_CH_MIX, 60, P_DL_MIX, 35, P_DL_MODE, DLM_PING,
+                    P_DL_TIME, 4, P_DL_FB, 50, P_RV_MIX, 55, END}},
+    {"VAPOR VOX", {P_O1_TABLE, 2, P_O1_POS, 50, P_O2_TABLE, ENG_FM, P_O2_RATIO, 3, P_O2_POS, 30, P_MX_O2, 50,
+                   MT(0, MS_RAND, D_O1_POS, 40), MT(1, MS_LFO3, D_O2_POS, 25), P_L3 + L_RATE, 20, P_F1_TYPE, F1_LADDER,
+                   P_F1_CUT, 70, P_F1_RES, 25, P_E1 + E_ATK, 60, P_E1 + E_SUS, 115, P_E1 + E_REL, 90, P_CH_MIX, 70,
+                   P_RV_MIX, 75, END}},
+#undef MT
 };
 
 #define USER_MAGIC 0x57465531u           /* "WFU1" */
@@ -842,7 +915,7 @@ static void button(int b)
     }
     switch (b) {
     case B_HOME:                         /* OSC 1 > 2 > 3: the three oscillator pads in turn */
-        set_page(ui.page < 2 ? ui.page + 1 : 0);
+        pad_press(PAGES[ui.page].pad < 2 ? PAGES[ui.page].pad + 1 : 0);
         break;
     case B_SEQ:
         ui.row ^= 1;
@@ -1140,7 +1213,7 @@ static void input(void)
         for (b = 0; b < NB; b++)
             if (BTN_PAD[b] >= 0 && BTN_PAD[b] == pad)
                 lit |= 1u << b;
-        if (ui.page <= 2)
+        if (PAGES[ui.page].pad <= 2)
             lit |= 1u << B_HOME;
         if (weft_p[P_A_ON])
             lit |= LED_PLAY_GREEN | 1u << B_PLAY;
@@ -1246,10 +1319,10 @@ static void pic_osc(int o, uint16_t c)   /* the table's frames in a stack, the o
     float amt = (float)weft_p[o ? P_M2_AMT : P_M1_AMT] / 127.0f;
     float pos = sounding() ? weft_view.pos[o] : (float)weft_p[base + 1] / 127.0f;
     for (f = 7; f >= 0; f--) {
-        eng_frame(t, (float)f / 7.0f, MUT_OFF, 0.0f, y, 40);
+        eng_frame(t, (float)f / 7.0f, MUT_OFF, 0.0f, y, 40, o);
         plot(y, 40, 30 + f * 7, 10 + (7 - f) * 5, 130, 30, C_LINE);
     }
-    eng_frame(t, pos, mode, amt, y, 64);
+    eng_frame(t, pos, mode, amt, y, 64, o);
     plot(y, 64, 30 + (int32_t)(pos * 49.0f), 10 + (int32_t)((1.0f - pos) * 35.0f), 130, 30, c);
     cv_text(8, 4, &FONT_XS, eng_table_name(t), C_WHITE);
     if (mode)
@@ -1281,9 +1354,9 @@ static void pic_mut(int o, uint16_t c)   /* the cycle plain, and mutated */
     int base = o ? P_O2_TABLE : P_O1_TABLE, t = weft_p[base];
     int mode = weft_p[o ? P_M2_MODE : P_M1_MODE];
     float amt = (float)weft_p[o ? P_M2_AMT : P_M1_AMT] / 127.0f, pos = (float)weft_p[base + 1] / 127.0f;
-    eng_frame(t, pos, MUT_OFF, 0.0f, y, 64);
+    eng_frame(t, pos, MUT_OFF, 0.0f, y, 64, o);
     plot(y, 64, 10, 18, 100, 52, C_DIM);
-    eng_frame(t, pos, mode, amt, y, 64);
+    eng_frame(t, pos, mode, amt, y, 64, o);
     plot(y, 64, 128, 18, 104, 52, c);
     cv_text(10, 4, &FONT_XS, "PLAIN", C_GRAY);
     cv_text(128, 4, &FONT_XS, MUT_NAME[mode], c);
@@ -1324,7 +1397,7 @@ static void pic_filter(uint16_t c)
             m = fm_log2f(fm_maxf(m, 1e-4f)) * 6.02f;
             y = clamp(40 - (int32_t)(m * 1.3f), 4, PIC_H - 4);
             if (i)
-                cv_line(px, py, x, y, f == (ui.page == 7) ? c : C_DIM);
+                cv_line(px, py, x, y, f == (PAGES[ui.page].pic == PIC_FILT && PAGES[ui.page].inst == 1) ? c : C_DIM);
             px = x;
             py = y;
         }

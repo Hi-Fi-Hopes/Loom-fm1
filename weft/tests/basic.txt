@@ -16,7 +16,7 @@ midi 9E 29 7F
 wait 20
 midi 8E 29 00
 wait 30
-expect page 6
+expect page 8
 # encoder 1 (CC 21), relative: two of the controller's steps make one (TYPE is a short list)
 midi BE 15 41
 wait 20
@@ -33,13 +33,13 @@ midi 9E 29 7F
 wait 20
 midi 8E 29 00
 wait 30
-expect page 7
+expect page 9
 # PAGE > (pad 16, note 51): AMP
 midi 9E 33 7F
 wait 20
 midi 8E 33 00
 wait 30
-expect page 8
+expect page 10
 # ENV (pad 9, note 44) three times: ENV 3
 midi 9E 2C 7F
 midi 8E 2C 00
@@ -50,7 +50,7 @@ wait 20
 midi 9E 2C 7F
 midi 8E 2C 00
 wait 30
-expect page 13
+expect page 15
 shot env3.png
 # an absolute encoder: encoder 3 (CC 23) sends 100, then 110: +10 (ENV 3's HOLD, 0 -> 10)
 midi BE 17 64
@@ -61,13 +61,13 @@ expect p61 20
 # the panel: FX three times is FX 3 (the reverb), SEQ swaps K1..K4 to the bottom row
 tap FX
 wait 30
-expect page 24
-tap FX
-wait 30
-expect page 25
-tap FX
-wait 30
 expect page 26
+tap FX
+wait 30
+expect page 27
+tap FX
+wait 30
+expect page 28
 tap SEQ
 wait 30
 expect row 1
@@ -87,7 +87,7 @@ expect cutoff 65
 # the arpeggiator: PLAY switches it on, a chord plays notes one by one
 tap ARP
 wait 30
-expect page 9
+expect page 11
 shot arp.png
 tap PLAY
 wait 30
@@ -129,7 +129,7 @@ wait 30
 midi 9E 31 7F
 midi 8E 31 00
 wait 30
-expect page 28
+expect page 30
 shot voice.png
 # SAVE held + white key 1: USER 1
 press SAVE
@@ -138,19 +138,19 @@ wait 20
 key 0 up
 release SAVE
 wait 30
-expect preset 144
+expect preset 160
 wavstop
 # pads sent as CCs (a custom mode set to CC): MIXER
 midi BE 28 7F
 wait 20
 midi BE 28 00
 wait 30
-expect page 5
+expect page 7
 # encoder bank 2: SELECT (CC 54) two steps = one page on; MIDI start = arp on, stop = off
 midi BE 36 41
 midi BE 36 41
 wait 30
-expect page 6
+expect page 8
 midi FA 00 00
 wait 30
 expect arp 1
@@ -164,7 +164,7 @@ wait 30
 midi 9E 2E 7F
 midi 8E 2E 00
 wait 30
-expect page 19
+expect page 21
 midi BE 15 41
 midi BE 15 41
 midi BE 15 41
@@ -230,7 +230,7 @@ shot matrix.png
 midi 9E 2F 7F
 midi 8E 2F 00
 wait 30
-expect page 23
+expect page 25
 midi BE 15 41
 wait 20
 midi BE 15 41
@@ -261,7 +261,7 @@ wait 30
 midi 9E 31 7F
 midi 8E 31 00
 wait 30
-expect page 29
+expect page 31
 midi BE 15 41
 midi BE 15 41
 wait 100
@@ -274,7 +274,7 @@ expect voices 0
 midi 9E 31 7F
 midi 8E 31 00
 wait 30
-expect page 30
+expect page 32
 midi BE 15 41
 midi BE 15 41
 wait 100
