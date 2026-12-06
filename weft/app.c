@@ -15,7 +15,7 @@
  *   ALGO          filter 1's cutoff, always
  *   PRESET        the presets (16 factory, 16 the player's)
  *   PLAY          the arpeggiator on / off
- *   SAVE          tap: keep the sound; hold SAVE + white key 1..16: store it in USER 1..16
+ *   SAVE          tap: keep the sound; hold SAVE + white key 1..16: store it in USER 1..16 (or 17..32 etc. when a preset of that bank is on)
  *   OCT- OCT+     the octave
  *
  * MIDI (docs: weft/README.md; the Launchkey custom mode in docs/launchkey):
@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.9"
+#define WEFT_VERSION "0.10"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -102,6 +102,8 @@ static const pinfo_t PI[NPARAM] = {
     {"SLIDE TO", 0, ND - 1, D_O1_POS, K_DEST}, {"SLIDE AMT", -64, 63, 40, K_SIGNED},
     {"RATIO", 0, NRATIO - 1, 1, K_RATIO}, {"FEEDBACK", 0, 127, 0, K_NUM},
     {"RATIO", 0, NRATIO - 1, 1, K_RATIO}, {"FEEDBACK", 0, 127, 0, K_NUM},
+    {"DECAY", 0, 127, 70, K_NUM}, {"PICK", 0, 127, 30, K_NUM}, {"TONE", 0, 127, 80, K_NUM},
+    {"DECAY", 0, 127, 70, K_NUM}, {"PICK", 0, 127, 30, K_NUM}, {"TONE", 0, 127, 80, K_NUM},
 };
 _Static_assert(sizeof PI / sizeof PI[0] == NPARAM, "a PI entry for every parameter");
 
@@ -165,9 +167,9 @@ typedef struct {
 #define MTP(k) P_MT + 4 * (k) + MT_SRC, P_MT + 4 * (k) + MT_DST, P_MT + 4 * (k) + MT_AMT, P_MT + 4 * (k) + MT_VIA
 static const page_t PAGES[] = {
     {"OSC 1", 0, FAM_OSC, PIC_OSC, 0, {P_O1_TABLE, P_O1_POS, P_O1_SCAN, P_O1_SEMI, P_O1_FINE, P_M1_MODE, P_M1_AMT, P_MX_O1}},
-    {"OSC 1 FM", 0, FAM_OSC, PIC_OSC, 0, {P_O1_TABLE, P_O1_POS, P_O1_RATIO, P_O1_FB, P_O1_SEMI, P_O1_FINE, P_O1_SCAN, P_MX_O1}},
+    {"OSC 1 ENGINE", 0, FAM_OSC, PIC_OSC, 0, {P_O1_TABLE, P_O1_POS, P_O1_RATIO, P_O1_FB, P_O1_SEMI, P_O1_FINE, P_O1_SCAN, P_MX_O1}},
     {"OSC 2", 1, FAM_OSC, PIC_OSC, 1, {P_O2_TABLE, P_O2_POS, P_O2_SCAN, P_O2_SEMI, P_O2_FINE, P_M2_MODE, P_M2_AMT, P_MX_O2}},
-    {"OSC 2 FM", 1, FAM_OSC, PIC_OSC, 1, {P_O2_TABLE, P_O2_POS, P_O2_RATIO, P_O2_FB, P_O2_SEMI, P_O2_FINE, P_O2_SCAN, P_MX_O2}},
+    {"OSC 2 ENGINE", 1, FAM_OSC, PIC_OSC, 1, {P_O2_TABLE, P_O2_POS, P_O2_RATIO, P_O2_FB, P_O2_SEMI, P_O2_FINE, P_O2_SCAN, P_MX_O2}},
     {"OSC 3", 2, FAM_OSC, PIC_OSC3, 0, {P_O3_WAVE, P_O3_SEMI, P_O3_FINE, P_MX_O3, P_MX_NOISE, P_NOISE_COL, P_MX_RING, PX_NONE}},
     {"MUTATE 1", 3, FAM_SHAPE, PIC_MUT, 0, {P_M1_MODE, P_M1_AMT, P_M1_SRC, P_MX_O1, P_O1_TABLE, P_O1_POS, P_O1_SCAN, P_O1_FINE}},
     {"MUTATE 2", 3, FAM_SHAPE, PIC_MUT, 1, {P_M2_MODE, P_M2_AMT, P_M2_SRC, P_MX_O2, P_O2_TABLE, P_O2_POS, P_O2_SCAN, P_O2_FINE}},
@@ -209,7 +211,7 @@ static const page_t PAGES[] = {
 #define PAD_NEXT 15
 static const uint8_t PAD_FAM[NPAD] = {FAM_OSC, FAM_OSC, FAM_OSC, FAM_SHAPE, FAM_SHAPE, FAM_FILT, FAM_FILT, FAM_FX,
                                       FAM_MOD, FAM_MOD, FAM_MTX, FAM_MTX, FAM_FX, FAM_SHAPE, FAM_PAGE, FAM_PAGE};
-static const char *const SUB_TITLE[] = {"OSCILLATOR 1", "OSC 1: FM (TABLE FM)", "OSCILLATOR 2", "OSC 2: FM (TABLE FM)", "OSCILLATOR 3", "MUTATOR 1", "MUTATOR 2",
+static const char *const SUB_TITLE[] = {"OSCILLATOR 1", "OSC 1: ITS ENGINE", "OSCILLATOR 2", "OSC 2: ITS ENGINE", "OSCILLATOR 3", "MUTATOR 1", "MUTATOR 2",
                                         "MIXER", "FILTER 1", "FILTER 2", "AMP", "ARPEGGIATOR", "ARP RHYTHM", "ENVELOPE 1 / AMP",
                                         "ENVELOPE 2 / FILTERS", "ENVELOPE 3", "ENVELOPE 4", "LFO 1 / FILTER 1",
                                         "LFO 2", "LFO 3", "LFO 4", "MATRIX SLOTS 1 AND 2",
@@ -218,6 +220,35 @@ static const char *const SUB_TITLE[] = {"OSCILLATOR 1", "OSC 1: FM (TABLE FM)", 
                                         "DELAY / TAPE", "REVERB / SHIMMER", "LO-FI / EQ / WIDTH",
                                         "VOICE", "VISUALS", "MPE: PER-NOTE CONTROL"};
 _Static_assert(sizeof SUB_TITLE / sizeof SUB_TITLE[0] == sizeof PAGES / sizeof PAGES[0], "a subtitle a page");
+
+/* an engine page's knobs follow its oscillator's engine: FM's RATIO, FEEDBACK and SCAN, or the other engines'
+ * own three (P_On_E1..3); their names too */
+static int page_param(int pg, int k)
+{
+    int p = PAGES[pg].p[k], o, t;
+    if (PAGES[pg].p[2] != P_O1_RATIO && PAGES[pg].p[2] != P_O2_RATIO)
+        return p;
+    o = PAGES[pg].p[2] == P_O2_RATIO;
+    t = weft_p[o ? P_O2_TABLE : P_O1_TABLE];
+    if (t == ENG_FM || t < WEFT_TABLES)
+        return p;
+    if (p == (o ? P_O2_RATIO : P_O1_RATIO))
+        return o ? P_O2_E1 : P_O1_E1;
+    if (p == (o ? P_O2_FB : P_O1_FB))
+        return (o ? P_O2_E1 : P_O1_E1) + 1;
+    if (p == (o ? P_O2_SCAN : P_O1_SCAN))
+        return (o ? P_O2_E1 : P_O1_E1) + 2;
+    return p;
+}
+static const char *pname(int p)
+{
+    static const char *const EN[2][3] = {{"DECAY", "PICK", "TONE"}, {"DECAY", "EXCITE", "BRIGHT"}};
+    if (p >= P_O1_E1 && p <= P_O2_E3) {
+        int o = p >= P_O2_E1, t = weft_p[o ? P_O2_TABLE : P_O1_TABLE];
+        return EN[t == ENG_RESO][(p - P_O1_E1) % 3];
+    }
+    return PI[p].name;
+}
 
 /* ------------------------------------------------------------ text helpers --- */
 static void text_cat(char *d, const char *s)
@@ -342,9 +373,9 @@ static void param_text(int p, int v, char *b, int short_dest)
 }
 
 /* ------------------------------------------------------------ presets --- */
-/* 32 factory sounds (each the defaults with a few values changed) and 16 of the player's (SAVE + white key) */
-#define NFACTORY 32
-#define NUSER 16
+/* 48 factory sounds (each the defaults with a few values changed) and 64 of the player's (SAVE + white key) */
+#define NFACTORY 48
+#define NUSER 64
 /* the presets in turn: Loom's 128 (its 8 banks of 16; program change 0..127 picks them), Weft's own 16, the
  * player's 16 */
 #include "loom_presets.h"
@@ -465,16 +496,144 @@ static const factory_t FACTORY[NFACTORY] = {
                    P_F1_CUT, 70, P_F1_RES, 25, P_E1 + E_ATK, 60, P_E1 + E_SUS, 115, P_E1 + E_REL, 90, P_CH_MIX, 70,
                    P_RV_MIX, 75, END}},
 #undef MT
+    /* (0.10) STRING and RESONATOR: 33-48 */
+#define MT(k, s, d, amt) P_MT + 4 * (k) + MT_SRC, s, P_MT + 4 * (k) + MT_DST, d, P_MT + 4 * (k) + MT_AMT, amt
+#define STR1(dec, pick, tone, pos) P_O1_TABLE, ENG_PLUCK, P_O1_E1, dec, P_O1_E2, pick, P_O1_E3, tone, P_O1_POS, pos
+#define STR2(dec, pick, tone, pos) P_O2_TABLE, ENG_PLUCK, P_O2_E1, dec, P_O2_E2, pick, P_O2_E3, tone, P_O2_POS, pos
+#define RES1(dec, exc, bri, pos) P_O1_TABLE, ENG_RESO, P_O1_E1, dec, P_O1_E2, exc, P_O1_E3, bri, P_O1_POS, pos
+#define RES2(dec, exc, bri, pos) P_O2_TABLE, ENG_RESO, P_O2_E1, dec, P_O2_E2, exc, P_O2_E3, bri, P_O2_POS, pos
+#define PLUCKED(r) P_E1 + E_ATK, 0, P_E1 + E_DEC, 110, P_E1 + E_SUS, 0, P_E1 + E_REL, r
+    {"NYLON DUSK", {STR1(75, 40, 50, 40), P_MX_O2, 0, PLUCKED(80), P_F1_CUT, 100, P_CH_MIX, 45, P_RV_MIX, 55, END}},
+    {"HARP LIGHT", {STR1(95, 20, 70, 60), P_MX_O2, 0, PLUCKED(95), P_F1_CUT, 110, P_RV_MIX, 85, P_RV_SIZE, 110,
+                    P_DL_MIX, 30, P_DL_TIME, 5, P_DL_FB, 50, END}},
+    {"KOTO RAIN", {STR1(60, 15, 90, 70), STR2(55, 25, 80, 60), P_O2_SEMI, 12, P_MX_O2, 40, PLUCKED(70), P_F1_CUT, 105,
+                   P_DL_MIX, 45, P_DL_MODE, DLM_PING, P_DL_TIME, 3, P_DL_FB, 55, P_RV_MIX, 55, END}},
+    {"DULCIMER DRIFT", {STR1(90, 50, 60, 55), STR2(90, 45, 60, 55), P_O2_FINE, 8, P_MX_O2, 90, PLUCKED(90),
+                        P_F1_CUT, 100, P_V_DRIFT, 35, P_CH_MIX, 40, P_RV_MIX, 65, END}},
+    {"SOFT MARIMBA", {RES1(40, 0, 50, 32), P_MX_O2, 0, PLUCKED(60), P_F1_CUT, 110, P_RV_MIX, 45, END}},
+    {"HANDPAN DREAM", {RES1(85, 0, 45, 64), P_MX_O2, 0, PLUCKED(100), P_F1_CUT, 110, P_RV_MIX, 70, P_RV_SIZE, 105,
+                       P_DL_MIX, 25, P_DL_TIME, 6, P_DL_FB, 45, END}},
+    {"TEMPLE BELLS", {RES1(110, 0, 70, 96), P_MX_O2, 0, PLUCKED(115), P_F1_CUT, 115, P_RV_MIX, 85, P_RV_SIZE, 120,
+                      P_RV_SHIM, 45, END}},
+    {"GLASS HARMONICS", {RES1(100, 60, 60, 127), P_MX_O2, 0, P_E1 + E_ATK, 70, P_E1 + E_SUS, 115, P_E1 + E_REL, 100,
+                         P_F1_CUT, 105, P_RV_MIX, 90, P_RV_SIZE, 120, P_CH_MIX, 40, END}},
+    {"BOWED METAL", {RES1(120, 100, 55, 96), P_MX_O2, 0, P_E1 + E_ATK, 95, P_E1 + E_SUS, 120, P_E1 + E_REL, 110,
+                     P_F1_TYPE, F1_LADDER, P_F1_CUT, 80, P_F1_RES, 30, P_RV_MIX, 95, P_RV_SIZE, 125, END}},
+    {"BREATH PIPES", {RES1(60, 95, 40, 0), P_MX_O2, 0, P_F1_TYPE, F1_LADDER, P_F1_CUT, 85, P_F1_RES, 15,
+                      P_L1 + L_SHAPE, LS_SINE, P_L1 + L_RATE, 50, P_L1 + L_DEST, D_PITCH, P_L1 + L_DEPTH, 2,
+                      P_L1 + L_DLY, 60, P_L1 + L_FADE, 70, P_E1 + E_ATK, 40, P_E1 + E_SUS, 115, P_E1 + E_REL, 60,
+                      P_RV_MIX, 60, END}},
+    {"KALIMBA", {RES1(55, 0, 60, 50), P_MX_O2, 0, PLUCKED(55), P_F1_CUT, 110, P_DL_MIX, 30, P_DL_TIME, 4, P_DL_FB, 40,
+                 P_RV_MIX, 45, END}},
+    {"STRING AND GLASS", {STR1(85, 30, 60, 50), RES2(95, 0, 55, 127), P_O2_SEMI, 12, P_MX_O2, 45, PLUCKED(95),
+                          P_F1_CUT, 110, P_RV_MIX, 75, P_RV_SIZE, 110, END}},
+    {"PLUCK CASCADE", {P_A_ON, 1, P_A_MODE, AM_UP, P_A_OCT, 2, P_A_GATE, 60, STR1(80, 25, 75, 55), P_MX_O2, 0,
+                       PLUCKED(80), P_F1_CUT, 105, P_DL_MIX, 50, P_DL_MODE, DLM_PING, P_DL_TIME, 2, P_DL_FB, 60,
+                       P_RV_MIX, 65, END}},
+    {"BELL RAIN", {P_A_ON, 1, P_A_MODE, AM_RANDOM, P_A_OCT, 2, P_A_CHANCE, 70, RES1(90, 0, 65, 96), P_MX_O2, 0,
+                   PLUCKED(100), P_F1_CUT, 115, P_DL_MIX, 45, P_DL_TIME, 3, P_DL_FB, 60, P_RV_MIX, 85, P_RV_SIZE, 115,
+                   END}},
+    {"BOWED STRINGS", {RES1(127, 120, 45, 0), RES2(127, 120, 40, 0), P_O2_FINE, -9, P_MX_O2, 80, P_E1 + E_ATK, 100,
+                       P_E1 + E_SUS, 125, P_E1 + E_REL, 105, P_F1_TYPE, F1_LADDER, P_F1_CUT, 70, P_F1_RES, 20,
+                       P_CH_MIX, 60, P_RV_MIX, 80, P_RV_SIZE, 115, END}},
+    {"PRESSURE PANS", {RES1(85, 0, 45, 64), P_MX_O2, 0, PLUCKED(100), P_PRESS_DST, D_O1_POS, P_PRESS_AMT, 40,
+                       P_SLIDE_DST, D_CUT1, P_SLIDE_AMT, 35, P_F1_CUT, 95, P_RV_MIX, 70, P_DL_MIX, 25, END}},
+#undef STR1
+#undef STR2
+#undef RES1
+#undef RES2
+#undef PLUCKED
+#undef MT
 };
 
-#define USER_MAGIC 0x57465531u           /* "WFU1" */
+/* The player's 64: 14 to a store object (5 objects, OBJ_USER_A..E), each slot 256 values (room for new ones),
+ * one object read at a time. np: the values the object's slots were saved with (newer ones load as defaults).
+ * 0.9 and before kept 16 in OBJ_USER_A alone ("WFU1", each slot NPARAM of its day): moved once, at start */
+#define USER_MAGIC_OLD 0x57465531u       /* "WFU1" */
+#define USER_MAGIC 0x57465532u           /* "WFU2" */
+#define UPO 14                           /* slots an object */
+#define USER_PSIZE 256
+#define NUOBJ ((NUSER + UPO - 1) / UPO)
 typedef struct {
     uint32_t magic;
-    uint8_t used[NUSER];
-    int8_t p[NUSER][NPARAM];
-} user_t;
-_Static_assert(sizeof(user_t) <= PLAT_STORE_MAX, "the player's presets fit an object");
-static user_t user;
+    uint16_t np;
+    uint8_t used[UPO];
+    int8_t p[UPO][USER_PSIZE];
+} uobj_t;
+_Static_assert(sizeof(uobj_t) <= PLAT_STORE_MAX, "14 presets fit an object");
+_Static_assert(NPARAM <= USER_PSIZE, "a slot holds every value");
+_Static_assert(OBJ_USER_A + NUOBJ <= OBJ_PANEL, "an object for every 14");
+static uobj_t usr_obj;                        /* the object being read or written */
+static uint8_t user_used[NUSER];
+static int usr_load(int k)                /* object k into usr_obj; 0: there, its np values; else an empty one */
+{
+    int len = plat_store_load(OBJ_USER_A + (uint32_t)k, &usr_obj, sizeof usr_obj);
+    if (len == (int)sizeof usr_obj && usr_obj.magic == USER_MAGIC && usr_obj.np > 0 && usr_obj.np <= USER_PSIZE)
+        return 0;
+    {
+        uint32_t i;
+        for (i = 0; i < sizeof usr_obj; i++)
+            ((uint8_t *)&usr_obj)[i] = 0;
+    }
+    usr_obj.magic = USER_MAGIC;
+    usr_obj.np = NPARAM;
+    return -1;
+}
+static void usr_slot_get(int s, int8_t *dst)   /* slot s of usr_obj: its values, newer ones the defaults */
+{
+    int k;
+    for (k = 0; k < NPARAM; k++)
+        dst[k] = k < usr_obj.np ? (int8_t)clamp(usr_obj.p[s][k], PI[k].lo, PI[k].hi) : PI[k].def;
+}
+static int usr_save(int k)
+{
+    int s, j;
+    if (usr_obj.np < NPARAM) {                /* the object's older slots brought up to now before it is saved */
+        for (s = 0; s < UPO; s++)
+            for (j = usr_obj.np; j < NPARAM; j++)
+                usr_obj.p[s][j] = PI[j].def;
+        usr_obj.np = NPARAM;
+    }
+    return plat_store_save(OBJ_USER_A + (uint32_t)k, &usr_obj, sizeof usr_obj);
+}
+static void user_migrate(void)           /* 0.9's 16 (OBJ_USER_A, "WFU1") into slots 1-16 */
+{
+    int8_t keep[2][USER_PSIZE];
+    uint8_t kept[2];
+    int len = plat_store_load(OBJ_USER_A, &usr_obj, sizeof usr_obj), nold, s, j;
+    uint8_t *raw = (uint8_t *)&usr_obj;
+    if (len < 20 || *(uint32_t *)raw != USER_MAGIC_OLD)
+        return;
+    nold = (len - 20) / 16;              /* (magic 4, used 16, then 16 slots of nold) */
+    if (nold <= 0 || nold > USER_PSIZE || len != 20 + 16 * nold)
+        return;
+    for (s = 0; s < 2; s++) {            /* slots 15 and 16 go to the next object */
+        kept[s] = raw[4 + 14 + s];
+        for (j = 0; j < USER_PSIZE; j++)
+            keep[s][j] = j < nold ? (int8_t)raw[20 + (14 + s) * nold + j] : 0;
+    }
+    for (s = UPO - 1; s >= 0; s--)       /* 1-14: spread from nold to USER_PSIZE apart, last first (in place) */
+        for (j = USER_PSIZE - 1; j >= 0; j--)
+            usr_obj.p[s][j] = j < nold ? (int8_t)raw[20 + s * nold + j] : 0;
+    {
+        uint8_t used[UPO];
+        for (s = 0; s < UPO; s++)
+            used[s] = raw[4 + s];
+        usr_obj.magic = USER_MAGIC;
+        usr_obj.np = (uint16_t)nold;
+        for (s = 0; s < UPO; s++)
+            usr_obj.used[s] = used[s];
+    }
+    usr_save(0);
+    usr_load(1);
+    for (s = 0; s < 2; s++) {
+        usr_obj.used[s] = kept[s];
+        for (j = 0; j < USER_PSIZE; j++)
+            usr_obj.p[s][j] = keep[s][j];
+    }
+    usr_obj.np = (uint16_t)nold;
+    usr_save(1);
+}
 
 /* ------------------------------------------------------------ state --- */
 #define SOUND_MAGIC 0x57465331u          /* "WFS1" */
@@ -520,29 +679,25 @@ static void load_all(void)
     if (nold > 0 && r.magic == SOUND_MAGIC) {
         for (i = 0; i < NPARAM; i++)
             weft_p[i] = i < nold ? (int8_t)clamp(r.p[i], PI[i].lo, PI[i].hi) : PI[i].def;
-        ui.preset = r.preset % NPRESET;
+        if (r.rsv[1] == 1)               /* a user slot, kept by its number (the factory's count may grow) */
+            ui.preset = USER_BASE + (r.preset | r.rsv[0] << 8) % NUSER;
+        else if (r.rsv[1] == 0 && (r.preset | r.rsv[0] << 8) >= 160)   /* (0.9's: its user slots began at 160) */
+            ui.preset = USER_BASE + ((r.preset | r.rsv[0] << 8) - 160) % NUSER;
+        else
+            ui.preset = (r.preset | r.rsv[0] << 8) % NPRESET;   /* (rsv[0]: the high byte, past 255) */
         ui.edited = r.edited & 1u;
     } else {
         sound_defaults();
         ui.preset = WEFT_BASE;           /* (nothing saved: the defaults, Chapmania's INIT) */
     }
-    len = plat_store_load(OBJ_USER_A, &user, sizeof user);
-    nold = (len - (int)__builtin_offsetof(user_t, p)) / NUSER;
-    if (len > 0 && len < (int)sizeof user && user.magic == USER_MAGIC && nold > 0 && nold < NPARAM &&
-        len == (int)__builtin_offsetof(user_t, p) + NUSER * nold) {   /* an older Weft's presets: spread out, new values default */
-        int u, k;
-        int8_t *flat = &user.p[0][0];
-        for (u = NUSER - 1; u >= 0; u--) {
-            for (k = nold - 1; k >= 0; k--)
-                user.p[u][k] = flat[u * nold + k];
-            for (k = nold; k < NPARAM; k++)
-                user.p[u][k] = PI[k].def;
+    user_migrate();
+    {
+        int k, s;
+        for (k = 0; k < NUOBJ; k++) {
+            int there = usr_load(k) == 0;
+            for (s = 0; s < UPO && k * UPO + s < NUSER; s++)
+                user_used[k * UPO + s] = there && usr_obj.used[s];
         }
-    } else if (len != (int)sizeof user || user.magic != USER_MAGIC) {
-        uint32_t k;
-        for (k = 0; k < sizeof user; k++)
-            ((uint8_t *)&user)[k] = 0;
-        user.magic = USER_MAGIC;
     }
 }
 
@@ -551,9 +706,13 @@ static int save_sound(void)
     sound_rec_t r;
     int i;
     r.magic = SOUND_MAGIC;
-    r.preset = (uint8_t)ui.preset;
+    {
+        int pr = ui.preset >= USER_BASE ? ui.preset - USER_BASE : ui.preset;
+        r.preset = (uint8_t)pr;
+        r.rsv[0] = (uint8_t)(pr >> 8);
+        r.rsv[1] = ui.preset >= USER_BASE ? 1 : 2;   /* 1: a user slot's number, 2: any other preset's (0: 0.9's) */
+    }
     r.edited = ui.edited;
-    r.rsv[0] = r.rsv[1] = 0;
     for (i = 0; i < NPARAM; i++)
         r.p[i] = weft_p[i];
     return plat_store_save(OBJ_SOUND, &r, sizeof r);
@@ -567,7 +726,7 @@ static void preset_name(int i, char *t)
     } else if (i < USER_BASE) {
         text_cat(t, FACTORY[i - WEFT_BASE].name);
     } else {
-        text_cat(t, user.used[i - USER_BASE] ? "USER " : "EMPTY ");
+        text_cat(t, user_used[i - USER_BASE] ? "USER " : "EMPTY ");
         int_text(i - USER_BASE + 1, t + text_len(t));
     }
 }
@@ -607,9 +766,10 @@ static void preset_recall(int i)
         for (k = 0; k + 1 < 64 && s[k] != END; k += 2)
             if (s[k] >= 0 && s[k] < NPARAM)
                 weft_p[s[k]] = (int8_t)clamp(s[k + 1], PI[s[k]].lo, PI[s[k]].hi);
-    } else if (user.used[ui.preset - USER_BASE]) {
-        for (k = 0; k < NPARAM; k++)
-            weft_p[k] = (int8_t)clamp(user.p[ui.preset - USER_BASE][k], PI[k].lo, PI[k].hi);
+    } else if (user_used[ui.preset - USER_BASE]) {
+        int u = ui.preset - USER_BASE;
+        if (usr_load(u / UPO) == 0)
+            usr_slot_get(u % UPO, weft_p);
     }
     for (k = 0; k < P_KEEP_END - P_VIS_MODE; k++)
         weft_p[P_VIS_MODE + k] = vis[k];
@@ -621,17 +781,23 @@ static void preset_recall(int i)
     ui.redraw |= 7;
 }
 
-static void preset_store(int w)          /* SAVE + white key w: the sound into USER w+1, kept at once */
+static void preset_store(int w)          /* SAVE + white key w: the sound into USER w+1 of the bank of 16 it is in */
 {
-    int k;
+    int k, ok;
     char t[12] = "USER ";
-    for (k = 0; k < NPARAM; k++)
-        user.p[w][k] = weft_p[k];
-    user.used[w] = 1;
+    if (ui.preset >= USER_BASE)          /* (on USER 17-32 etc: that bank's 16) */
+        w += (ui.preset - USER_BASE) / 16 * 16;
+    usr_load(w / UPO);
+    for (k = 0; k < USER_PSIZE; k++)
+        usr_obj.p[w % UPO][k] = k < NPARAM ? weft_p[k] : 0;
+    usr_obj.used[w % UPO] = 1;
+    ok = usr_save(w / UPO) == 0;
+    if (ok)
+        user_used[w] = 1;
     ui.preset = USER_BASE + w;
     ui.edited = 0;
     int_text(w + 1, t + 5);
-    app_say(plat_store_save(OBJ_USER_A, &user, sizeof user) == 0 ? "STORED" : "STORE FAILED", t);
+    app_say(ok ? "STORED" : "STORE FAILED", t);
     ui.redraw |= 7;
 }
 
@@ -834,7 +1000,7 @@ static void pad_press(int pad)           /* a module's pad (or button): its page
 static int32_t turn_rest[8];
 static void cell_turn(int k, int e, int from_midi)
 {
-    int p = PAGES[ui.page].p[k], v, range, step = e;
+    int p = page_param(ui.page, k), v, range, step = e;
     char t[16];
     if (p < 0)
         return;
@@ -1065,7 +1231,7 @@ static void lk_screen(void)
             lk_conf |= 1u << k;
         }
     for (k = 0; k < 8; k++) {
-        int p = pg->p[k];
+        int p = page_param((int)(pg - PAGES), k);
         if (p == PX_CPU) {
             lk_text(k, 0, "LOAD");
             int_text((int32_t)plat_cpu_pct(), t);
@@ -1075,7 +1241,7 @@ static void lk_screen(void)
             lk_text(k, 0, pg->title);
             lk_text(k, 1, "-");
         } else {
-            lk_text(k, 0, PI[p].name);
+            lk_text(k, 0, pname(p));
             param_text(p, weft_p[p], t, 0);
             lk_text(k, 1, t);
         }
@@ -1557,15 +1723,15 @@ static void draw_popup(uint16_t c)       /* the value being turned, big */
     int32_t w, x;
     param_text(ui.pop_p, weft_p[ui.pop_p], t, 0);
     w = text_w(&FONT_L, t);
-    if (text_w(&FONT_S, PI[ui.pop_p].name) > w)
-        w = text_w(&FONT_S, PI[ui.pop_p].name);
+    if (text_w(&FONT_S, pname(ui.pop_p)) > w)
+        w = text_w(&FONT_S, pname(ui.pop_p));
     w += 24;
     if (w > 236)
         w = 236;
     x = (240 - w) / 2;
     cv_rect(x - 2, 8, w + 4, 66, c);
     cv_rect(x, 10, w, 62, C_BLACK);
-    cv_text(x + 12, 14, &FONT_S, PI[ui.pop_p].name, C_GRAY);
+    cv_text(x + 12, 14, &FONT_S, pname(ui.pop_p), C_GRAY);
     cv_text(x + 12, 32, &FONT_L, t, C_WHITE);
 }
 
@@ -1847,7 +2013,7 @@ static void vis_band(int32_t y0)         /* rows y0 .. y0+VIS_BAND-1 of the visu
         char t[24];
         int32_t x;
         param_text(ui.pop_p, weft_p[ui.pop_p], t, 0);
-        x = cv_text(6, 4, &FONT_XS, PI[ui.pop_p].name, C_GRAY);
+        x = cv_text(6, 4, &FONT_XS, pname(ui.pop_p), C_GRAY);
         cv_text(x + 6, 4, &FONT_XS, t, C_WHITE);
     }
 }
@@ -1909,7 +2075,7 @@ static void draw_grid(void)              /* the page's eight values, as the enco
     char t[16], n[4];
     cv_begin(240, GRID_H, C_BLACK);
     for (k = 0; k < 8; k++) {
-        int p = pg->p[k], lit = lit_ok && ui.touched == k;
+        int p = page_param((int)(pg - PAGES), k), lit = lit_ok && ui.touched == k;
         int32_t x = (k & 3) * 60, y = (k >> 2) * CELL_H, w = 58, h = CELL_H - 4;
         uint16_t bg = (k >> 2) == ui.row ? dim : C_BLACK;
         cv_rect(x + 1, y + 2, w, h, lit ? c : bg);
@@ -1927,7 +2093,7 @@ static void draw_grid(void)              /* the page's eight values, as the enco
             continue;
         }
         param_text(p, weft_p[p], t, 1);
-        cv_text(x + 5, y + 6, &FONT_XS, PI[p].name, lit ? C_BLACK : C_GRAY);
+        cv_text(x + 5, y + 6, &FONT_XS, pname(p), lit ? C_BLACK : C_GRAY);
         cv_text(x + 5, y + 24, text_w(&FONT_S, t) > w - 8 ? &FONT_XS : &FONT_S, t, lit ? C_BLACK : C_WHITE);
         {                                /* the value as a bar along the foot */
             int32_t bw = (weft_p[p] - PI[p].lo) * (w - 22) / (PI[p].hi - PI[p].lo ? PI[p].hi - PI[p].lo : 1);

@@ -158,3 +158,15 @@ tools/pack_wt.py -> wt_packed.h): the same sound in about 200 KB less flash.
 Chapmania 17-32 are new presets for FM and the ladder: FM E-PIANO, FM GLASS PAD, DEEP BELLS, LADDER DRIFT,
 LADDER BLOOM, FM DRONE, PRESSURE GLASS (MPE), FM CHOIR, BREATH FLUTE, METAL RAIN, MACRO MORPH, SOFT ACID,
 TINE STACK, SLOW BLOOM, NIGHT KEYS, VAPOR VOX. Page numbers after OSC 1 move up by one or two.
+
+## STRING, RESONATOR, 64 user slots (0.10)
+
+Two more engines on OSC 1 / OSC 2's TABLE, after FM; the OSC pad's second page (OSC n ENGINE) shows each one's own
+three. STRING: a plucked string (Karplus-Strong): POSITION how bright it stays, DECAY, PICK (where it is plucked),
+TONE (the pick's brightness). RESONATOR: noise struck or blown through four tuned partials: POSITION morphs the
+tuning (string, wood bar, handpan, bell, glass), DECAY, EXCITE (a strike .. a bow or breath), BRIGHT.
+64 user slots (USER 1-64): SAVE + white key stores into the 16 of the user bank you are on (USER 1-16 from any
+other preset). They live in five store objects at 0xC2000-0xCBFFF; 0.9's 16 move over on the first start.
+Chapmania 33-48: NYLON DUSK, HARP LIGHT, KOTO RAIN, DULCIMER DRIFT, SOFT MARIMBA, HANDPAN DREAM, TEMPLE BELLS,
+GLASS HARMONICS, BOWED METAL, BREATH PIPES, KALIMBA, STRING AND GLASS, PLUCK CASCADE, BELL RAIN, BOWED STRINGS,
+PRESSURE PANS.

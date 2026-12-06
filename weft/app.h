@@ -15,8 +15,8 @@
 
 /* the store: the sound, the player's presets in two halves, the panel's calibration (the platform's). Kept apart from
  * Loom's objects (0xD0000 .. 0xDBFFF), so going back and forth between the two keeps both */
-enum { OBJ_SOUND, OBJ_USER_A, OBJ_USER_B, OBJ_PANEL, OBJ_NOBJ };
-#define APP_STORE_MAP {0xC0000u, 0xC2000u, 0xC4000u, 0xDC000u}
+enum { OBJ_SOUND, OBJ_USER_A, OBJ_USER_B, OBJ_USER_C, OBJ_USER_D, OBJ_USER_E, OBJ_PANEL, OBJ_NOBJ };
+#define APP_STORE_MAP {0xC0000u, 0xC2000u, 0xC4000u, 0xC6000u, 0xC8000u, 0xCA000u, 0xDC000u}
 
 /* the contract: the platform calls these */
 void app_init(void);

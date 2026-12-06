@@ -7,7 +7,7 @@
 #define WEFT_SR 44100.0f
 #define WEFT_TABLES 16           /* Loom's wavetables (../wavetables.h, tools/gen_tables.py) */
 /* (0.9) engines: the oscillators' TABLE goes on past the wavetables */
-enum { ENG_FM = WEFT_TABLES, NOSCT };
+enum { ENG_FM = WEFT_TABLES, ENG_PLUCK, ENG_RESO, NOSCT };
 #define NRATIO 18
 #define NVOICE 8                 /* voices kept; VOICES (the VOICE page) sets how many play, 6 at the start */
 #define NENV 4
@@ -61,6 +61,8 @@ enum {
     P_PRESS_DST = P_KEEP_END, P_PRESS_AMT, P_SLIDE_DST, P_SLIDE_AMT,
     /* (0.9) the FM engine, each oscillator's: the modulator's ratio and its feedback (POSITION is the index) */
     P_O1_RATIO, P_O1_FB, P_O2_RATIO, P_O2_FB,
+    /* (0.10) the other engines' own three, each oscillator's (their names change with the engine) */
+    P_O1_E1, P_O1_E2, P_O1_E3, P_O2_E1, P_O2_E2, P_O2_E3,
     NPARAM
 };
 /* an envelope's and an LFO's own parameters, from its base */

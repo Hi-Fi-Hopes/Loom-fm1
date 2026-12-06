@@ -1,0 +1,250 @@
+# Chapmania 0.10: STRING and RESONATOR on oscillator 1 (string.wav, reso.wav)
+wait 7600
+midi 9E 28 7F
+midi 8E 28 00
+wait 30
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+wait 30
+midi 9E 24 7F
+midi 8E 24 00
+wait 30
+expect page 0
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+wait 50
+expect p0 17
+midi 9E 24 7F
+midi 8E 24 00
+wait 30
+expect page 1
+shot string_page.png
+wav string.wav
+midi 90 24 64
+wait 1500
+midi 80 24 00
+wait 300
+midi 90 30 64
+wait 1500
+midi 80 30 00
+wait 300
+midi 90 3C 64
+wait 1500
+midi 80 3C 00
+wait 300
+midi 90 48 64
+wait 1500
+midi 80 48 00
+wait 300
+wavstop
+midi 9E 24 7F
+midi 8E 24 00
+wait 30
+midi BE 15 41
+midi BE 15 41
+wait 50
+expect p0 18
+wav reso.wav
+midi 90 3C 64
+wait 1200
+midi 80 3C 00
+wait 300
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+wait 20
+midi 90 3C 64
+wait 1200
+midi 80 3C 00
+wait 300
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+wait 20
+midi 90 3C 64
+wait 1200
+midi 80 3C 00
+wait 300
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+wait 20
+midi 90 3C 64
+wait 1200
+midi 80 3C 00
+wait 300
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+wait 20
+midi 90 3C 64
+wait 1200
+midi 80 3C 00
+wait 300
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+wait 20
+expect peak_db_max 0.5
+wavstop
+shot reso_page.png

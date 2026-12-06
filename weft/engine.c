@@ -41,7 +41,7 @@ static inline float midi_hz(float note) { return 440.0f * fm_exp2f((note - 69.0f
 const char *eng_table_name(int t)
 {
     t = (int)((uint32_t)t % NOSCT);
-    return t == ENG_FM ? "FM" : WT_NAME[t];
+    return t == ENG_FM ? "FM" : t == ENG_PLUCK ? "STRING" : t == ENG_RESO ? "RESONATOR" : WT_NAME[t];
 }
 const float ENG_RATIO[NRATIO] = {0.5f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 11.0f,
                                  13.0f, 1.414f, 2.76f, 5.4f};
@@ -54,6 +54,97 @@ static inline float fm_index(float pos, float hz, float ratio)
     float i = pos * pos * 8.0f, lim = (18000.0f / fm_maxf(hz, 20.0f) - 1.0f) / ratio - 1.0f;
     return fm_clampf(i, 0.0f, fm_maxf(lim, 0.0f));
 }
+/* STRING: a plucked string (Karplus-Strong). A line one period long, filled with a burst of noise at the pluck
+ * (TONE: its brightness, PICK: where along the string, a comb), round and round through a soft low pass
+ * (POSITION: the brightness it keeps) losing a little each time (DECAY). 1024 samples: down to ~43 Hz */
+#define PL_N 1024
+typedef struct { float lp, ex_lp; uint16_t w; uint8_t pluck; } pluck_t;
+static int16_t pl_buf[NVOICE][2][PL_N];
+static inline float pluck_run(pluck_t *s, int16_t *buf, float period, float bright, float loss)
+{
+    float rd = (float)s->w - period, u, y, a;
+    int i0;
+    if (rd < 0.0f)
+        rd += (float)PL_N;
+    i0 = (int)rd;
+    u = rd - (float)i0;
+    y = ((float)buf[i0 & (PL_N - 1)] + ((float)buf[(i0 + 1) & (PL_N - 1)] - (float)buf[i0 & (PL_N - 1)]) * u) * (1.0f / 32767.0f);
+    a = 0.5f + 0.5f * bright;            /* 0.5: the classic average, 1: no damping */
+    s->lp = a * y + (1.0f - a) * s->lp;
+    buf[s->w] = (int16_t)(fm_clampf(s->lp * loss, -1.0f, 1.0f) * 32767.0f);
+    s->w = (uint16_t)((s->w + 1) & (PL_N - 1));
+    return y * 1.2f;
+}
+static void pluck_excite(pluck_t *s, int16_t *buf, int period, float tone, float pick, float vel)
+{
+    int i;
+    float lp = 0.0f, a = 0.1f + 0.9f * tone * tone, pk = 0.08f + 0.42f * pick, mean = 0.0f;
+    if (period > PL_N - 2)
+        period = PL_N - 2;
+    for (i = 0; i < period; i++)         /* the string's shape at the pluck (a bend at PICK), its mean taken out */
+        mean += (float)i < pk * (float)period ? (float)i / (pk * (float)period)
+                                              : (float)(period - i) / ((1.0f - pk) * (float)period);
+    mean /= (float)period;
+    for (i = 0; i < period; i++) {       /* .. and a little of the pick's own noise (TONE: brighter, more) */
+        float tri = (float)i < pk * (float)period ? (float)i / (pk * (float)period)
+                                                  : (float)(period - i) / ((1.0f - pk) * (float)period);
+        lp += (noise() - lp) * a;
+        buf[(s->w + i) & (PL_N - 1)] = (int16_t)(fm_clampf(((tri - mean) * 1.2f + lp * tone * 0.8f) * vel, -1.0f, 1.0f) * 32767.0f);
+    }
+    s->w = (uint16_t)((s->w + period) & (PL_N - 1));
+    s->lp = 0.0f;
+}
+
+/* RESONATOR: noise, struck or blown (EXCITE: a strike's short burst .. a bow's or breath's steady noise), rings
+ * four tuned partials. POSITION morphs their tuning: string, wood bar, handpan, bell, glass. DECAY: how long they
+ * ring (the higher ones shorter), BRIGHT: how loud the higher ones are */
+#define NRES 4
+#define RES_GAIN 0.4f
+typedef struct { float y1[NRES], y2[NRES], ex; uint8_t strike; } reso_t;
+static const float RES_SET[5][NRES] = {{1.0f, 2.0f, 3.0f, 4.0f}, {1.0f, 3.93f, 9.54f, 16.1f},
+                                       {1.0f, 2.0f, 2.98f, 4.21f}, {1.0f, 2.76f, 5.40f, 8.93f},
+                                       {1.0f, 1.59f, 2.14f, 2.65f}};
+typedef struct { float a1[NRES], a2[NRES], g[NRES]; } reso_c;
+static void reso_coefs(reso_c *c, float hz, float pos, float decay, float bright)
+{
+    int k;
+    float fp = pos * 3.999f, u;
+    int s = (int)fp;
+    u = fp - (float)s;
+    for (k = 0; k < NRES; k++) {
+        float r = RES_SET[s][k] + (RES_SET[s + 1][k] - RES_SET[s][k]) * u, f = hz * r, t60, rr, w;
+        if (f > 18000.0f) {
+            c->a1[k] = c->a2[k] = c->g[k] = 0.0f;
+            continue;
+        }
+        t60 = (0.05f + decay * decay * 12.0f) / (1.0f + (float)k * 1.5f * (1.0f - decay * 0.5f));
+        rr = fm_exp2f(-9.97f / (t60 * WEFT_SR));          /* -60 dB over t60 */
+        w = 6.2831853f * f * INV_SR;
+        c->a1[k] = 2.0f * rr * fm_cosf(w);
+        c->a2[k] = rr * rr;
+        c->g[k] = fm_sinf(w) * RES_GAIN * fm_exp2f(-(1.6f - 1.5f * bright) * fm_log2f((float)(k + 1)));
+    }
+}
+static inline float reso_run(reso_t *s, const reso_c *c, float x)
+{
+    int k;
+    float out = 0.0f;
+    for (k = 0; k < NRES; k++) {
+        float y = c->g[k] * x + c->a1[k] * s->y1[k] - c->a2[k] * s->y2[k];
+        s->y2[k] = s->y1[k];
+        s->y1[k] = y;
+        out += y;
+    }
+    return out;
+}
+
+static inline float reso_out(reso_t *s, const reso_c *c, float excite)   /* a strike's burst, a bow's steady noise */
+{
+    float x = noise() * (s->ex + excite * excite * 0.25f);
+    s->ex *= 0.9965f;                    /* (the burst: ~6 ms) */
+    return reso_run(s, c, x) * 0.5f;
+}
+
 static inline float fm_op(fmop_t *m, float ph, float inc, float ratio, float fb, float index)
 {
     m->ph = wrap1(m->ph + inc * ratio);
@@ -131,7 +222,19 @@ void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o)
     for (i = 0; i < n; i++) {
         float ph = (float)i / (float)n;
         float fm = mode == MUT_FM ? fm_sinf(6.2831853f * ph) : 0.0f, s;
-        if (t == ENG_FM) {               /* one cycle, the modulator in step (no feedback: a picture) */
+        if (t == ENG_PLUCK) {            /* the string at its pluck: a bend at PICK */
+            float pk = 0.08f + 0.42f * u7(weft_p[o ? P_O2_E2 : P_O1_E2]);
+            s = ph < pk ? ph / pk : (1.0f - ph) / (1.0f - pk);
+            s = (s * 2.0f - 1.0f) * (0.3f + 0.7f * pos);
+        } else if (t == ENG_RESO) {      /* its four partials, as POSITION tunes them */
+            float fp = pos * 3.999f, u;
+            int st = (int)fp, k;
+            u = fp - (float)st;
+            s = 0.0f;
+            for (k = 0; k < NRES; k++)
+                s += fm_sinf(6.2831853f * ph * (RES_SET[st][k] + (RES_SET[st + 1][k] - RES_SET[st][k]) * u)) / (float)(k + 1);
+            s *= 0.55f;
+        } else if (t == ENG_FM) {        /* one cycle, the modulator in step (no feedback: a picture) */
             float mp = mutate(ph, mode, amt, fm);
             s = fm_sinf(6.2831853f * mp + pos * pos * 8.0f * fm_sinf(6.2831853f * ph * (ratio < 1.0f ? 1.0f : fm_floorf(ratio))));
         } else {
@@ -260,6 +363,8 @@ typedef struct {
     float vel, pitch, pitch_target;      /* pitch in semitones (MIDI note numbers), glided */
     float ph1, ph2, ph3;
     fmop_t fmo[2];                       /* the FM engine's modulators */
+    pluck_t pl[2];                       /* STRING's */
+    reso_t rs[2];                        /* RESONATOR's */
     float out1, out2, out3;              /* last samples (the FM mutators) */
     float scan_ph[2];                    /* each wavetable's own slow scan */
     float ncol;                          /* the noise's colour filter */
@@ -326,6 +431,8 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
         v->age = ++age_clock;
         v->gate_left = gate;
         v->vel = vel;
+        v->pl[0].pluck = v->pl[1].pluck = 1;   /* (a string plucked, a resonator struck, at every note) */
+        v->rs[0].strike = v->rs[1].strike = 1;
         v->rnd = noise();
         v->press = 0.0f;
         v->ch = start_ch;
@@ -1340,7 +1447,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     float o1_ratio, o2_ratio, o3_ratio, lvl1, lvl2, lvl3, lvln, ring, drive, drive_n, ncol, spread_pan;
     float f1_cut, f1_k, f1_env, f1_key, f1_lfo, f1_vel, f2_cut, f2_k, f2_env, f2_key, amp_lvl, amp_vel;
     float glide_c, bend_range, drift_amt, tune;
-    float m1_amt, m2_amt, pos1, pos2, scan1, scan2, rat1, rat2, fb1, fb2;
+    float m1_amt, m2_amt, pos1, pos2, scan1, scan2, rat1, rat2, fb1, fb2, eo[2][3];
     int t1, t2, m1, m2, s1, s2, w3, f1t, f2t, route, trans;
     fxc_t fxc;
     take_queue();
@@ -1354,6 +1461,10 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     rat2 = ENG_RATIO[(uint32_t)weft_p[P_O2_RATIO] % NRATIO];
     fb1 = u7(weft_p[P_O1_FB]);
     fb2 = u7(weft_p[P_O2_FB]);
+    for (e = 0; e < 3; e++) {
+        eo[0][e] = u7(weft_p[P_O1_E1 + e]);
+        eo[1][e] = u7(weft_p[P_O2_E1 + e]);
+    }
     m1 = weft_p[P_M1_MODE];
     m2 = weft_p[P_M2_MODE];
     s1 = weft_p[P_M1_SRC];
@@ -1420,7 +1531,9 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
             voice_t *x = &vc[v];
             float md[ND], l1, l2, l3, a0, a1, da, pitch, inc1, inc2, inc3, p1, p2, ma1, ma2, g1, g2, oct, pan, lvl_n;
             int mip1, mip2;
-            float ix1 = 0.0f, ix2 = 0.0f, hz1 = 0.0f, hz2 = 0.0f;
+            float ix1 = 0.0f, ix2 = 0.0f, hz1 = 0.0f, hz2 = 0.0f, per[2] = {0}, loss[2] = {0};
+            reso_c rc[2];
+            int o;
             if (x->env[0].stage == ENV_IDLE)
                 continue;
             if (x->gate_left > 0) {      /* an arpeggiated note's gate */
@@ -1481,6 +1594,26 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                 ix1 = fm_index(p1, hz1, rat1);
             if (t2 == ENG_FM)
                 ix2 = fm_index(p2, hz2, rat2);
+            for (o = 0; o < 2; o++) {        /* STRING and RESONATOR: their block's set-up */
+                int t = o ? t2 : t1;
+                float hz = o ? hz2 : hz1, pp = o ? p2 : p1;
+                const float *ep = &eo[o][0];
+                if (t == ENG_PLUCK) {
+                    per[o] = fm_clampf(WEFT_SR / fm_maxf(hz, 20.0f), 2.0f, (float)(PL_N - 3));
+                    per[o] -= (0.5f - 0.5f * pp) / (0.5f + 0.5f * pp);   /* (the loop filter's own delay: (1-a)/a) */
+                    loss[o] = fm_exp2f(-9.97f / ((0.15f + ep[0] * ep[0] * 14.0f) * WEFT_SR));   /* a sample's share of -60 dB */
+                    if (x->pl[o].pluck) {
+                        x->pl[o].pluck = 0;
+                        pluck_excite(&x->pl[o], pl_buf[v][o], (int)(per[o] + 0.5f), ep[2], ep[1], 0.4f + 0.6f * x->vel);
+                    }
+                } else if (t == ENG_RESO) {
+                    reso_coefs(&rc[o], hz, pp, ep[0], ep[2]);
+                    if (x->rs[o].strike) {
+                        x->rs[o].strike = 0;
+                        x->rs[o].ex = 0.4f + 0.6f * x->vel;
+                    }
+                }
+            }
             if (v == newest) {
                 weft_view.pos[0] = p1;
                 weft_view.pos[1] = p2;
@@ -1511,9 +1644,13 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                     fm2 = s2 == MSRC_OSC3 ? sc : x->out1;
                     sa = (l1 > 0.0f || ring > 0.0f || (m2 == MUT_FM && s2 == MSRC_OTHER))
                              ? (t1 == ENG_FM ? fm_op(&x->fmo[0], mutate(x->ph1, m1, ma1, fm1), inc1, rat1, fb1, ix1)
+                                : t1 == ENG_PLUCK ? pluck_run(&x->pl[0], pl_buf[v][0], per[0], p1, loss[0])
+                                : t1 == ENG_RESO ? reso_out(&x->rs[0], &rc[0], eo[0][1])
                                              : wt_read(t1, mip1, p1, mutate(x->ph1, m1, ma1, fm1))) : 0.0f;
                     sb = (l2 > 0.0f || ring > 0.0f || (m1 == MUT_FM && s1 == MSRC_OTHER))
                              ? (t2 == ENG_FM ? fm_op(&x->fmo[1], mutate(x->ph2, m2, ma2, fm2), inc2, rat2, fb2, ix2)
+                                : t2 == ENG_PLUCK ? pluck_run(&x->pl[1], pl_buf[v][1], per[1], p2, loss[1])
+                                : t2 == ENG_RESO ? reso_out(&x->rs[1], &rc[1], eo[1][1])
                                              : wt_read(t2, mip2, p2, mutate(x->ph2, m2, ma2, fm2))) : 0.0f;
                     if (m1 == MUT_FOLD)
                         sa = fold(sa, ma1);
