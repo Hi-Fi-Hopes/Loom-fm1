@@ -652,7 +652,16 @@ typedef struct {
     uint8_t hit, drum, choke;
 } kit_t;
 typedef struct { float f, bm, nm, pm, cm, g, k, namt, click, hum; } kit_c;
-static void kit_coefs(kit_c *c, const kit_t *s, float pos, const float *ep)
+static __attribute__((noinline)) int kit_quiet(kit_t *s, int on)   /* (once a block) its drum died away; tiny values let go */
+{
+    if (!on)
+        return 1;
+    if (s->hit || s->be > 1e-4f || s->ne > 1e-4f || (s->ce > 1e-4f && s->t > 1000) || s->t < 2000)
+        return 0;
+    s->be = s->ne = s->pe = s->ce = s->ic1 = s->ic2 = 0.0f;
+    return 1;
+}
+static __attribute__((noinline)) void kit_coefs(kit_c *c, const kit_t *s, float pos, const float *ep)
 {
     const drum_t *d = &DRUMS[s->drum % NDRUM];
     float tune = fm_exp2f((pos - 0.5f) * 2.0f), ds = fm_exp2f((ep[0] - 0.5f) * 4.0f), snap = ep[1] * 2.0f;
@@ -667,7 +676,8 @@ static void kit_coefs(kit_c *c, const kit_t *s, float pos, const float *ep)
     c->click = d->click * snap;
     c->hum = ep[2];
 }
-static inline float kit_run(kit_t *s, const kit_c *c)
+static __attribute__((noinline)) float kit_run(kit_t *s, const kit_c *c)   /* (one copy: the voice loop's code
+                                                                                * stays the size it was, for the cache) */
 {
     const drum_t *d = &DRUMS[s->drum % NDRUM];
     float out = 0.0f, n, bp, lp, hp;
@@ -752,7 +762,7 @@ static inline float kit_run(kit_t *s, const kit_c *c)
     if (d->type != DR_CLAP)
         s->ce *= c->cm;
     s->t++;
-    return out * s->lvl * DR_GAIN[s->drum % NDRUM] * 0.8f;
+    return out * s->lvl * DR_GAIN[s->drum % NDRUM] * 0.32f;   /* (0.12.1: under the master's soft clip) */
 }
 
 /* ---------------------------------------------------------- envelopes --- */
@@ -2188,6 +2198,13 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                     lr[2 * i] += (int32_t)(y * (1.0f - pan) * 8388607.0f);
                     lr[2 * i + 1] += (int32_t)(y * (1.0f + pan) * 8388607.0f);
                 }
+            }
+            if ((t1 == ENG_KIT || l1 <= 0.0f) && (t2 == ENG_KIT || l2 <= 0.0f) && (t1 == ENG_KIT || t2 == ENG_KIT)
+                && l3 <= 0.0f && lvl_n <= 0.0f && kit_quiet(&x->kt[0], t1 == ENG_KIT && l1 > 0.0f)
+                && kit_quiet(&x->kt[1], t2 == ENG_KIT && l2 > 0.0f)) {
+                for (e = 0; e < NENV; e++)      /* DRUM KIT: the drum has died away: the voice is free (held or not) */
+                    x->env[e].stage = ENV_IDLE;
+                x->amp_prev = 0.0f;
             }
             if (x->env[0].stage == ENV_IDLE) {
                 x->note = -1;

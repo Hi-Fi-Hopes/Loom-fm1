@@ -190,7 +190,7 @@ Chapmania 49-64: DREAM SAWS, SAW CATHEDRAL, CZ BRASS, RESO SWEEP, FOLD GLASS, 8-
 MINOR NINES PAD, TINE PIANO, DUSTY RHODES, ORGAN DRAWBARS, HOLLOW SHIMMER, HAZE CHOIR, SOFT MONO BASS, WOODEN MALLETS.
 User slots now start at preset 192 (USER 1); saved user sounds keep their slot.
 
-## DRUM KIT, odd noises, moving pictures (0.12)
+## DRUM KIT, odd noises, moving pictures (0.12, 0.12.1)
 
 DRUM KIT is the last TABLE value. The key picks the drum, 24 over two octaves, repeating every two octaves:
 
@@ -218,3 +218,5 @@ RADIO STATIC, ALIEN CHATTER, CREAKING HULL (play low), BOWED SCRAP, HOLLOW WIND,
 Every engine now draws its own moving picture on the OSC pages (the FM modulator circling, the string shaking, the
 bars ringing, the saws drifting, the drum head rippling with the drum's name, and so on).
 User slots start at preset 208 (USER 1).
+0.12.1: the drums were too hot for the master's soft clip (it distorted them, the kick and congas most); the kit is
+now about 8 dB lower. A drum voice is freed once its drum dies away, even with the key held.

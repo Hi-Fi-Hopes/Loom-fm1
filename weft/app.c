@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.12"
+#define WEFT_VERSION "0.12.1"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -628,7 +628,7 @@ static const factory_t FACTORY[NFACTORY] = {
                         P_RV_MIX, 55, END}},
     /* (0.12) DRUM KIT presets 65-72, odd noises and foley 73-80 */
 #define KIT(dec, snap, hum, tune) P_O1_TABLE, ENG_KIT, P_O1_E1, dec, P_O1_E2, snap, P_O1_E3, hum, P_O1_POS, tune, \
-    P_MX_O2, 0, P_MX_DRIVE, 0, P_V_VOICES, NVOICE, P_V_DRIFT, 0, P_F1_CUT, 127, P_F1_RES, 0, P_F1_ENV, 0, P_F1_KEY, 0, \
+    P_MX_O2, 0, P_MX_DRIVE, 0, P_V_DRIFT, 0, P_F1_CUT, 127, P_F1_RES, 0, P_F1_ENV, 0, P_F1_KEY, 0, \
     P_E1 + E_ATK, 0, P_E1 + E_DEC, 127, P_E1 + E_SUS, 127, P_E1 + E_REL, 90
 #define LFO(n, sh, rate, dst, dep) P_L1 + 8 * (n) + L_SHAPE, sh, P_L1 + 8 * (n) + L_RATE, rate, \
     P_L1 + 8 * (n) + L_DEST, dst, P_L1 + 8 * (n) + L_DEPTH, dep
@@ -660,7 +660,7 @@ static const factory_t FACTORY[NFACTORY] = {
                        LFO(2, LS_DRIFT, 25, D_CUT1, 60), SLOW(60, 80), P_RV_MIX, 60, P_RV_SIZE, 90, END}},
     {"BOWED SCRAP", {P_O1_TABLE, ENG_RESO, P_O1_E1, 100, P_O1_E2, 127, P_O1_E3, 110, P_O1_POS, 75, P_MX_O2, 0,
                      P_MX_RING, 40, LFO(0, LS_DRIFT, 35, D_O1_POS, 70), LFO(1, LS_SH, 70, D_CUT1, 40),
-                     P_F1_TYPE, F1_HP, P_F1_CUT, 40, SLOW(50, 90), P_RV_MIX, 75, P_RV_SIZE, 115, END}},
+                     P_F1_TYPE, F1_HP, P_F1_CUT, 40, P_AMP_LVL, 50, SLOW(50, 90), P_RV_MIX, 75, P_RV_SIZE, 115, END}},
     {"HOLLOW WIND", {P_MX_O1, 0, P_MX_O2, 0, P_MX_NOISE, 110, P_NOISE_COL, 50, P_F1_TYPE, F1_BP, P_F1_CUT, 60,
                      P_F1_RES, 95, P_F1_KEY, 127, LFO(0, LS_DRIFT, 25, D_CUT1, 90), LFO(1, LS_DRIFT, 15, D_LEVEL, 60),
                      SLOW(100, 110), P_RV_MIX, 80, P_RV_SIZE, 120, END}},
@@ -2565,7 +2565,8 @@ void app_frame(void)
         uint8_t pic = PAGES[ui.page].pic;
         int live = pic == PIC_LFO || pic == PIC_VOICE || pic == PIC_ARP
                    || ((pic == PIC_OSC || pic == PIC_ENV) && sounding())
-                   || (pic == PIC_OSC && weft_p[PAGES[ui.page].inst ? P_O2_TABLE : P_O1_TABLE] >= ENG_FM);
+                   || (pic == PIC_OSC && weft_p[PAGES[ui.page].inst ? P_O2_TABLE : P_O1_TABLE] >= ENG_FM
+                       && now - ui.pic_at >= 200u);   /* (an engine's picture, quiet: slower) */
         if (live && now - ui.pic_at >= 50u)
             ui.redraw |= 2 | (pic == PIC_VOICE ? 4 : 0);
     }
