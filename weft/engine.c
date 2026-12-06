@@ -3,9 +3,10 @@
  * filters, four envelopes a voice, four LFOs, the arpeggiator and the effects. Runs in the audio interrupt (app_render);
  * compiled apart at -O2 (fm1.toml o2). Float only, no double (the FM-1's FPU is single precision).
  * The wavetables, the mutators (Loom's warps), the filter and the effects come from Loom (../dsp.c). */
-/* (0.13.2) the per-sample loops run from RAM (PLAT_RAM_CODE: no flash cache misses): voice_block, fx_block, misc_run
- * and kit_block. Every helper they use is inlined (the always_inline below); eng_render's once-a-block work stays in
- * the flash and calls them through PLAT_FAR. The sound is unchanged (host renders bit-identical to 0.13.1). */
+/* (0.13.2) the per-sample loops (engine_hot.inc: voice_block, fx_block, misc_run, kit_block) can run from RAM
+ * (PLAT_RAM_CODE: no flash cache misses). Every helper they use is inlined (the always_inline below); eng_render's
+ * once-a-block work stays in the flash and calls them through PLAT_FAR. (0.13.3) a second copy in the flash, chosen by
+ * eng_code_ram, so the FM-1 can show which is faster. The sound is the same either way. */
 #define inline inline __attribute__((always_inline))
 #include "weft.h"
 #include "fastmath.h"
@@ -308,165 +309,6 @@ const char *eng_chip_arp_name(int v)
     return N[(uint32_t)v * 4u / 128u];
 }
 static inline float saw_bl(float ph, float dt) { return 1.0f - 2.0f * ph + blep(ph, dt); }
-static PLAT_RAM_CODE float misc_run(misc_t *s, const misc_c *c, int t, float inc)
-{
-    int k;
-    float out = 0.0f;
-    switch (t) {
-    case ENG_SAW:
-        for (k = 0; k < 7; k++) {
-            float dt = inc * (1.0f + SAW_OFF[k] * c->det);
-            s->ph[k] = wrap1(s->ph[k] + dt);
-            out += saw_bl(s->ph[k], dt) * (k ? c->sg : c->cg);
-        }
-        if (c->sub > 0.0f) {
-            s->ph[7] = wrap1(s->ph[7] + inc * 0.5f);
-            out += saw_bl(s->ph[7], inc * 0.5f) * c->sub;
-        }
-        return out * c->norm;
-    case ENG_PD: {
-        float ph, p, d = c->a, w;
-        s->ph[0] = wrap1(s->ph[0] + inc);
-        ph = s->ph[0];
-        switch (c->shape) {
-        case 0: {                            /* SAW: the first half of the cycle squeezed */
-            float k2 = 0.5f - 0.49f * d;
-            p = ph < k2 ? 0.5f * ph / k2 : 0.5f + 0.5f * (ph - k2) / (1.0f - k2);
-            out = fm_cosf(6.2831853f * p);
-            break;
-        }
-        case 1: {                            /* SQUARE: each half turns fast, then holds */
-            float k2 = 1.0f - 0.95f * d, q = ph < 0.5f ? ph * 2.0f : ph * 2.0f - 1.0f;
-            p = (ph < 0.5f ? 0.0f : 0.5f) + 0.5f * (q < k2 ? q / k2 : 1.0f);
-            out = fm_cosf(6.2831853f * p);
-            break;
-        }
-        case 2: {                            /* PULSE: one fast turn, then rest */
-            float k2 = 1.0f - 0.95f * d;
-            p = ph < k2 ? ph / k2 : 1.0f;
-            out = fm_cosf(6.2831853f * p);
-            break;
-        }
-        default:                             /* RESO SAW / TRI: a partial rising with POSITION, in a window */
-            w = c->shape == 3 ? 1.0f - ph : 1.0f - fm_fabsf(2.0f * ph - 1.0f);
-            out = w * fm_cosf(6.2831853f * ph * (1.0f + d * 14.0f)) * 1.4f;
-            break;
-        }
-        if (c->b > 0.0f)
-            out = fold(out, c->b);
-        if (c->sub > 0.0f) {
-            s->ph[1] = wrap1(s->ph[1] + inc * 0.5f);
-            out += fm_sinf(6.2831853f * s->ph[1]) * c->sub;
-        }
-        return out;
-    }
-    case ENG_CHORD:
-        for (k = 0; k < 4; k++) {
-            float dt = inc * c->mul[k], sw;
-            s->ph[k] = wrap1(s->ph[k] + dt);
-            sw = c->a > 0.0f ? saw_bl(s->ph[k], dt) : 0.0f;
-            out += (fm_sinf(6.2831853f * s->ph[k]) * (1.0f - c->a) + sw * c->a) * c->amp[k];
-        }
-        return out * 0.42f;
-    case ENG_EP: {
-        float idx, m;
-        if (s->hit) {
-            s->hit = 0;
-            s->t = 0.0f;
-            s->ph[0] = s->ph[1] = s->ph[2] = 0.0f;
-        }
-        s->t += INV_SR;
-        s->ph[0] = wrap1(s->ph[0] + inc);
-        s->ph[1] = wrap1(s->ph[1] + inc);
-        idx = c->a * fm_exp2f(-s->t * c->b) + c->c;           /* the strike's brightness, fading, and what stays */
-        m = fm_sinf(6.2831853f * s->ph[1]);
-        out = fm_sinf(6.2831853f * s->ph[0] + idx * m);
-        if (c->sub > 0.0f && inc * 14.0f < 0.45f) {          /* the tine */
-            s->ph[2] = wrap1(s->ph[2] + inc * 14.0f);
-            out += fm_sinf(6.2831853f * s->ph[2]) * c->sub * fm_exp2f(-s->t * 22.0f);
-        }
-        return out * 0.8f;
-    }
-    case ENG_ADD: {
-        s->ph[0] = wrap1(s->ph[0] + inc);
-        if (c->det <= 0.0f) {                /* in tune: the harmonics by the sines' recurrence */
-            float th = 6.2831853f * s->ph[0], s1 = fm_sinf(th), c2 = 2.0f * fm_cosf(th), sp = 0.0f, sn = s1;
-            for (k = 0; k < 8; k++) {
-                out += sn * c->amp[k];
-                {
-                    float nx = c2 * sn - sp;
-                    sp = sn;
-                    sn = nx;
-                }
-            }
-        } else {                             /* stretched: each partial a turning pair (cos, sin), no sines to work out */
-            for (k = 0; k < 8; k++) {
-                float x = s->q[2 * k], y = s->q[2 * k + 1];
-                s->q[2 * k] = x * c->rc[k] - y * c->rs[k];
-                s->q[2 * k + 1] = y = x * c->rs[k] + y * c->rc[k];
-                out += y * c->amp[k];
-            }
-        }
-        return out * c->norm;
-    }
-    case ENG_VOX: {
-        float src, dt = inc;
-        s->ph[0] = wrap1(s->ph[0] + dt);
-        src = saw_bl(s->ph[0], dt) * (1.0f - c->c) + fm_sinf(6.2831853f * s->ph[0]) * c->c;   /* (SOFT) */
-        s->nz += (noise() - s->nz) * 0.5f;
-        src = src * (1.0f - c->b * 0.6f) + s->nz * c->b;
-        for (k = 0; k < 3; k++) {            /* three formants in parallel (two-pole resonators) */
-            float y = c->f[3 * k + 2] * src + c->f[3 * k] * s->ph[2 + 2 * k] - c->f[3 * k + 1] * s->ph[3 + 2 * k];
-            s->ph[3 + 2 * k] = s->ph[2 + 2 * k];
-            s->ph[2 + 2 * k] = y;
-            out += y;
-        }
-        return out * 0.3f;
-    }
-    case ENG_WIND: {                         /* (0.13) WIND: breath through a pipe */
-        float fl, br;
-        if (s->hit) {
-            s->hit = 0;
-            s->ph[7] = 1.0f;                 /* (the chiff: the breath's first puff) */
-        }
-        fl = c->sub;                         /* (FLUTTER's slow wander, once a block) */
-        s->nz += (noise() - s->nz) * 0.35f;
-        br = s->nz * (c->b * (1.0f + fl * 3.0f) + s->ph[7] * c->c);
-        s->ph[7] *= 0.9993f;
-        s->ph[0] = wrap1(s->ph[0] + inc * (1.0f + fl * 0.02f));
-        out = fm_sinf(6.2831853f * s->ph[0]) * c->a * (1.0f + fl * 2.0f);
-        for (k = 0; k < 3; k++) {            /* the pipe: three tuned resonances, the breath through them */
-            float y = c->f[3 * k + 2] * br + c->f[3 * k] * s->ph[1 + 2 * k] - c->f[3 * k + 1] * s->ph[2 + 2 * k];
-            s->ph[2 + 2 * k] = s->ph[1 + 2 * k];
-            s->ph[1 + 2 * k] = y;
-            out += y;
-        }
-        return (out + br * 0.12f) * 0.7f;
-    }
-    default: {                               /* CHIP */
-        static const float ARPS[4][4] = {{1.0f, 1.0f, 1.0f, 1.0f}, {1.0f, 2.0f, 1.0f, 2.0f},
-                                         {1.0f, 1.259921f, 1.498307f, 2.0f}, {1.0f, 1.189207f, 1.498307f, 2.0f}};
-        float dt, duty = c->a, q = c->b;
-        int step;
-        s->aux = wrap1(s->aux + 4.5f * INV_SR);     /* (the arpeggio: 18 steps a second, 4 to a turn) */
-        step = (int)(s->aux * 4.0f) & 3;
-        dt = inc * ARPS[c->shape][step];
-        s->ph[0] = wrap1(s->ph[0] + dt);
-        out = (s->ph[0] < duty ? 1.0f : -1.0f) + blep(s->ph[0], dt) - blep(wrap1(s->ph[0] + 1.0f - duty), dt);
-        if (c->c > 0.0f) {                   /* noise, held for a short while (its pitch follows the note) */
-            s->ph[1] += dt * 8.0f;
-            if (s->ph[1] >= 1.0f) {
-                s->ph[1] -= fm_floorf(s->ph[1]);
-                s->nz = noise();
-            }
-            out = out * (1.0f - c->c) + s->nz * c->c;
-        }
-        if (q < 127.0f)
-            out = fm_floorf(out * q * 0.5f + 0.5f) / (q * 0.5f);
-        return out * 0.6f;
-    }
-    }
-}
 static void misc_coefs(misc_c *c, misc_t *s, int t, float pos, const float *ep, float hz)
 {
     switch (t) {
@@ -586,6 +428,7 @@ static void misc_coefs(misc_c *c, misc_t *s, int t, float pos, const float *ep, 
         break;
     }
 }
+static float misc_run_f(misc_t *s, const misc_c *c, int t, float inc);   /* (engine_hot.inc) */
 
 void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o)
 {
@@ -614,7 +457,7 @@ void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o)
             misc_coefs(&c, &st, t, pos, ep, WEFT_SR / (float)n);
             if (t == ENG_SAW)
                 c.det = 0.0f;
-            s = PLAT_FAR(misc_run)(&st, &c, t, 1.0f / (float)n);
+            s = misc_run_f(&st, &c, t, 1.0f / (float)n);
         } else if (t == ENG_PLUCK) {     /* the string at its pluck: a bend at PICK */
             float pk = 0.08f + 0.42f * u7(weft_p[o ? P_O2_E2 : P_O1_E2]);
             s = ph < pk ? ph / pk : (1.0f - ph) / (1.0f - pk);
@@ -765,130 +608,6 @@ static __attribute__((noinline)) void kit_prep(kit_t *s, float pos, const float 
         c->g = g_of(d->nf * fm_sqrtf(tune * tf));
         c->gain *= LV[(v % 10 + 10) % 10];
     }
-}
-static PLAT_RAM_CODE __attribute__((noinline)) void kit_block(kit_t *s, float *o, int m)
-{                                        /* a sub-block of the drum at once; each part only while it is heard */
-    const kit_c *c = &s->c;
-    const drum_t *d = &DRUMS[s->drum % NDRUM];
-    float bp, lp, hp, g = s->lvl * c->gain;
-    int i, k;
-    svf_t f1;
-    if (s->hit) {
-        s->hit = 0;
-        s->choke = 0;
-        s->be = s->ne = s->pe = s->ce = 1.0f;
-        s->t = 0;
-        for (k = 0; k < 6; k++)
-            s->ph[k] = 0.0f;
-        s->var = fm_exp2f(noise() * c->hum * 0.08f);
-        s->lvl = 1.0f - c->hum * 0.35f * fm_fabsf(noise());
-        g = s->lvl * c->gain;
-    }
-    f1.ic1 = s->ic1;
-    f1.ic2 = s->ic2;
-    {
-        float bm = s->choke ? c->bm * 0.995f : c->bm, nm = s->choke ? c->nm * 0.995f : c->nm;
-        switch (d->type) {
-        case DR_TONE: {
-            float be = s->be, ne = s->ne, pe = s->pe, ce = s->ce, f0 = c->f * s->var * INV_SR, pa = d->pamt;
-            float b2 = d->b2, rt = d->ratio, na = c->namt * (0.5f + 0.5f * s->vel), cl = c->click;
-            float p0 = s->ph[0], p1 = s->ph[1];
-            int noisy = ne * na > 1e-4f || ce * cl > 1e-4f, body = be > 1e-5f;
-            for (i = 0; i < m; i++) {
-                float y = 0.0f;
-                if (body) {
-                    float inc = fm_minf(f0 * (1.0f + pa * pe), 0.45f);
-                    p0 += inc;
-                    p0 -= p0 >= 1.0f ? 1.0f : 0.0f;
-                    y = fm_sinf(6.2831853f * p0);
-                    if (b2 > 0.0f) {
-                        p1 += fm_minf(inc * rt, 0.45f);
-                        p1 -= p1 >= 1.0f ? 1.0f : 0.0f;
-                        y += b2 * fm_sinf(6.2831853f * p1);
-                    }
-                    y *= be;
-                    be *= bm;
-                    pe *= c->pm;
-                }
-                if (noisy) {
-                    float n = noise();
-                    svf(&f1, c->g, c->k, n, &lp, &bp, &hp);
-                    y += bp * ne * na + n * ce * cl;
-                    ne *= nm;
-                    ce *= c->cm;
-                }
-                o[i] = y * g;
-            }
-            s->be = be;
-            s->ne = ne;
-            s->pe = pe;
-            s->ce = ce;
-            s->ph[0] = p0;
-            s->ph[1] = p1;
-            break;
-        }
-        case DR_METAL:
-        case DR_BELL: {
-            float be = s->be, ne = s->ne, f = c->f * s->var * INV_SR, na = c->namt, r[6], sc;
-            int nk = d->type == DR_BELL ? 2 : 6, bell = d->type == DR_BELL;
-            for (k = 0; k < nk; k++)
-                r[k] = fm_minf(f * (bell ? (k ? d->ratio : 1.0f) : HAT_R[k]), 0.45f);
-            sc = bell ? 0.5f : 1.0f / 6.0f;
-            for (i = 0; i < m; i++) {
-                float sq = 0.0f;
-                for (k = 0; k < nk; k++) {
-                    float p = s->ph[k] + r[k];
-                    p -= p >= 1.0f ? 1.0f : 0.0f;
-                    s->ph[k] = p;
-                    sq += p < 0.5f ? 1.0f : -1.0f;
-                }
-                svf(&f1, c->g, c->k, sq * sc * be + noise() * ne * na, &lp, &bp, &hp);
-                o[i] = (bell ? bp * 2.0f : hp) * g;
-                be *= bm;
-                ne *= nm;
-            }
-            s->be = be;
-            s->ne = ne;
-            break;
-        }
-        case DR_CLAP: {
-            int sp = (int)(0.011f * WEFT_SR);
-            float ne = s->ne, ce = s->ce, cm = c->cm3;
-            for (i = 0; i < m; i++) {
-                if (s->t < 3 * sp && s->t % sp == 0)
-                    ce = 1.0f;
-                svf(&f1, c->g, c->k, noise(), &lp, &bp, &hp);
-                o[i] = bp * c->namt * (ce * 1.3f + (s->t >= 2 * sp ? ne : 0.0f)) * 1.6f * g;
-                ce *= cm;
-                ne *= nm;
-                s->t++;
-            }
-            s->ne = ne;
-            s->ce = ce;
-            break;
-        }
-        default: {                       /* SHAKE */
-            float ne = s->ne, ce = s->ce;
-            for (i = 0; i < m; i++) {
-                svf(&f1, c->g, c->k, noise(), &lp, &bp, &hp);
-                o[i] = bp * c->namt * ne * (1.0f - ce) * 1.6f * g;
-                ne *= nm;
-                ce *= c->cm;
-            }
-            s->ne = ne;
-            s->ce = ce;
-            break;
-        }
-        }
-        if (s->choke) {
-            s->be *= 0.9f;               /* (a choked one: gone within a few blocks) */
-            s->ne *= 0.9f;
-        }
-    }
-    s->ic1 = f1.ic1;
-    s->ic2 = f1.ic2;
-    if (d->type != DR_CLAP)
-        s->t += m;
 }
 
 /* ---------------------------------------------------------- envelopes --- */
@@ -1788,184 +1507,6 @@ static void fx_coefs(fxc_t *c)
     c->width = (float)weft_p[P_WIDTH] * (1.0f / 64.0f);
 }
 
-static PLAT_RAM_CODE void fx_sample(const fxc_t *c, float *l, float *r)
-{
-    float x = *l, y = *r, in, wl, wr;
-    int i;
-    if (c->lofi) {
-        lo_cnt += c->lo_step;
-        if (lo_cnt >= 1.0f) {
-            lo_cnt -= 1.0f;
-            lo_hold[0] = x;
-            lo_hold[1] = y;
-            if (c->lo_q > 0.0f) {
-                lo_hold[0] = (float)(int32_t)(x * c->lo_q) / c->lo_q;
-                lo_hold[1] = (float)(int32_t)(y * c->lo_q) / c->lo_q;
-            }
-        }
-        x = lo_hold[0];
-        y = lo_hold[1];
-    }
-    if (c->ph_mix > 0.0f) {
-        float s[2] = {x + ph_fbk[0] * c->ph_fb, y + ph_fbk[1] * c->ph_fb};
-        int ch;
-        for (ch = 0; ch < 2; ch++) {
-            float v = s[ch];
-            for (i = 0; i < 6; i++) {    /* first-order allpass: y = a x + z; z = x - a y */
-                float o = c->ph_a * v + ph_z[ch][i];
-                ph_z[ch][i] = v - c->ph_a * o;
-                v = o;
-            }
-            ph_fbk[ch] = fm_fabsf(v) < 1e-6f ? 0.0f : v;
-        }
-        x += ph_fbk[0] * c->ph_mix;
-        y += ph_fbk[1] * c->ph_mix;
-        x *= 1.0f - 0.3f * c->ph_mix;
-        y *= 1.0f - 0.3f * c->ph_mix;
-    }
-    if (c->ch_mix > 0.0f) {
-        wl = frac_read(ch_buf[0], CH_N, ch_w, c->ch_d0);
-        wr = frac_read(ch_buf[1], CH_N, ch_w, c->ch_d1);
-        if (c->ch_mode == CHM_ENSEMBLE) {
-            float w3 = frac_read(ch_buf[0], CH_N, ch_w, c->ch_d2);
-            wl = (wl + w3) * 0.6f;
-            wr = (wr + w3) * 0.6f;
-        }
-        ch_buf[0][ch_w] = x + wl * c->ch_fb;
-        ch_buf[1][ch_w] = y + wr * c->ch_fb;
-        ch_w = (ch_w + 1u) & (CH_N - 1u);
-        if (c->ch_mode == CHM_FLANGE || c->ch_mode == CHM_VIBRATO) {
-            x = x * c->ch_dry + wl * c->ch_mix;
-            y = y * c->ch_dry + wr * c->ch_mix;
-        } else {
-            x = x * c->ch_dry + wr * 0.7f * c->ch_mix;
-            y = y * c->ch_dry + wl * 0.7f * c->ch_mix;
-        }
-    }
-    if (c->tape) {
-        tp_buf[0][tp_w] = x;
-        tp_buf[1][tp_w] = y;
-        x = frac_read(tp_buf[0], TP_N, tp_w, c->tp_d[0]);
-        y = frac_read(tp_buf[1], TP_N, tp_w, c->tp_d[1]);
-        tp_w = (tp_w + 1u) & (TP_N - 1u);
-        if (c->tp_sat > 0.0f) {          /* soft clip, a little darker the harder it is pushed */
-            x = fm_tanhf(x * c->tp_gain) / (1.0f + c->tp_sat * 1.5f);
-            y = fm_tanhf(y * c->tp_gain) / (1.0f + c->tp_sat * 1.5f);
-            tp_sat_lp[0] += (x - tp_sat_lp[0]) * (1.0f - 0.6f * c->tp_sat);
-            tp_sat_lp[1] += (y - tp_sat_lp[1]) * (1.0f - 0.6f * c->tp_sat);
-            x = tp_sat_lp[0];
-            y = tp_sat_lp[1];
-        }
-    }
-    wl = wr = 0.0f;
-    if (c->dl_mix > 0.0f) {
-        dl_in_acc += (x + y) * 0.25f;
-        if (dl_half ^= 1u) {
-            dl_prev[0] = dl_out[0];
-            dl_prev[1] = dl_out[1];
-        } else {
-            uint32_t rd = (dl_w + DL_N - c->dl_len) & (DL_N - 1u);
-            float o0 = (float)dl_buf[0][rd] * (1.0f / 16384.0f), o1 = (float)dl_buf[1][rd] * (1.0f / 16384.0f);
-            float f0, f1;
-            switch (c->dl_mode) {
-            case DLM_STEREO: f0 = dl_in_acc + o0 * c->dl_fb; f1 = dl_in_acc + o1 * c->dl_fb; break;
-            case DLM_MONO: f0 = f1 = dl_in_acc + (o0 + o1) * 0.5f * c->dl_fb; break;
-            default: f0 = dl_in_acc + o1 * c->dl_fb; f1 = o0; break;
-            }
-            dl_lp[0] += (f0 - dl_lp[0]) * c->dl_damp;
-            dl_lp[1] += (f1 - dl_lp[1]) * c->dl_damp;
-            dl_buf[0][dl_w] = to16(dl_lp[0]);
-            dl_buf[1][dl_w] = to16(dl_lp[1]);
-            dl_w = (dl_w + 1u) & (DL_N - 1u);
-            dl_in_acc = 0.0f;
-            dl_out[0] = fm_fabsf(o0) < 1e-5f ? 0.0f : o0;
-            dl_out[1] = fm_fabsf(o1) < 1e-5f ? 0.0f : o1;
-        }
-        wl = dl_half ? dl_out[0] : (dl_prev[0] + dl_out[0]) * 0.5f;
-        wr = dl_half ? dl_out[1] : (dl_prev[1] + dl_out[1]) * 0.5f;
-        wl *= c->dl_mix;
-        wr *= c->dl_mix;
-    }
-    if (c->rv_mix > 0.0f) {
-        float d[RV_LINES], sum = 0.0f, mod;
-        in = (x + y + wl + wr) * 0.25f * c->rv_in;
-        if (c->rv_pre > 0.0f) {          /* pre-delay */
-            pre_buf[pre_w] = to16(in);
-            in = frac_read16(pre_buf, PRE_N, pre_w, c->rv_pre);
-            pre_w = (pre_w + 1u) & (PRE_N - 1u);
-        }
-        if (c->rv_hp > 0.0f) {           /* low cut: what a one-pole low pass keeps, taken away */
-            rv_hp += (in - rv_hp) * c->rv_hp;
-            in -= rv_hp;
-        }
-        in += sh_out * c->sh_amt;
-        for (i = 0; i < 4; i++) {
-            float *b = ap_buf[i], v = b[ap_w[i]], u = in + v * 0.62f;
-            b[ap_w[i]] = u;
-            in = v - u * 0.62f;
-            if (++ap_w[i] >= AP_LEN[i])
-                ap_w[i] = 0;
-        }
-        rv_mod_ph += 0.6f * INV_SR;
-        if (rv_mod_ph >= 1.0f)
-            rv_mod_ph -= 1.0f;
-        mod = c->rv_mod * fm_sin_pi(2.0f * rv_mod_ph - 1.0f);
-        for (i = 0; i < RV_LINES; i++) {
-            float dd = (float)RV_LEN[i] + (i == 0 ? mod : i == 2 ? -mod : 0.0f);
-            d[i] = frac_read(rv_buf[i], RV_MAXLEN, rv_w, dd);
-            rv_lp[i] += (d[i] - rv_lp[i]) * c->rv_damp;
-            d[i] = rv_lp[i] * c->rv_g[i];
-            sum += d[i];
-        }
-        sum *= 0.5f;
-        for (i = 0; i < RV_LINES; i++)
-            rv_buf[i][rv_w] = d[i] - sum + in;
-        rv_w = rv_w + 1u >= RV_MAXLEN ? 0u : rv_w + 1u;
-        if (c->sh_amt > 0.0f) {          /* shimmer: the tail read back twice as fast (an octave up), two crossfaded
-                                          * windows, fed into the reverb's input next sample */
-            float ph, a, b, wa;
-            sh_buf[sh_w] = to16((rv_lp[0] + rv_lp[1]) * 0.5f);
-            sh_rd += 1.0f;               /* the read point falls behind by one a sample: double speed */
-            if (sh_rd >= 2048.0f)
-                sh_rd -= 2048.0f;
-            ph = sh_rd * (1.0f / 2048.0f);
-            a = frac_read16(sh_buf, SH_N, sh_w, 2049.0f - sh_rd);
-            b = frac_read16(sh_buf, SH_N, sh_w, 2049.0f - (sh_rd >= 1024.0f ? sh_rd - 1024.0f : sh_rd + 1024.0f));
-            wa = ph < 0.5f ? 2.0f * ph : 2.0f - 2.0f * ph;   /* a's window; b's is the other half */
-            sh_out = a * wa + b * (1.0f - wa);
-            sh_w = (sh_w + 1u) & (SH_N - 1u);
-        } else {
-            sh_out = 0.0f;
-        }
-        x += (rv_lp[0] + rv_lp[2] - rv_lp[1] * 0.3f) * c->rv_mix * 0.7f;
-        y += (rv_lp[1] + rv_lp[3] - rv_lp[0] * 0.3f) * c->rv_mix * 0.7f;
-    }
-    x += wl;
-    y += wr;
-    if (c->eq) {
-        float s[2] = {x, y};
-        int ch;
-        for (ch = 0; ch < 2; ch++) {
-            float v = s[ch], hp, bp;
-            eq_lo[ch] += (v - eq_lo[ch]) * 0.0356f;         /* ~250 Hz */
-            eq_hi[ch] += (v - eq_hi[ch]) * 0.4365f;         /* ~4 kHz */
-            hp = v - eq_l[ch] - 0.7f * eq_b[ch];            /* the bell: a gentle state-variable band pass */
-            bp = eq_b[ch] + c->eq_f * hp;
-            eq_l[ch] += c->eq_f * bp;
-            eq_b[ch] = bp;
-            s[ch] = v + c->eq_gl * eq_lo[ch] + c->eq_gh * (v - eq_hi[ch]) + c->eq_gm * 0.7f * bp;
-        }
-        x = s[0];
-        y = s[1];
-    }
-    if (c->width != 1.0f) {
-        float m = (x + y) * 0.5f, sd = (x - y) * 0.5f * c->width;
-        x = m + sd;
-        y = m - sd;
-    }
-    *l = x;
-    *r = y;
-}
 
 /* ------------------------------------------------------------- render --- */
 static float dc_l, dc_r;
@@ -2066,107 +1607,19 @@ typedef struct {        /* (0.13.2) a voice's sub-block, for voice_block */
     misc_c mc[2];
 } vb_t;
 
-/* the voice's sound, a sample at a time (from RAM: the hot loop) */
-static PLAT_RAM_CODE __attribute__((noinline)) void voice_block(vb_t *b, voice_t *x, int32_t *lr, uint32_t j, uint32_t m)
-{
-    float inc1 = b->inc1, inc2 = b->inc2, inc3 = b->inc3, l1 = b->l1, l2 = b->l2, l3 = b->l3, ring = b->ring, ma1 = b->ma1, ma2 = b->ma2, rat1 = b->rat1, rat2 = b->rat2, fb1 = b->fb1, fb2 = b->fb2, ix1 = b->ix1, ix2 = b->ix2, p1 = b->p1, p2 = b->p2, lvl_n = b->lvl_n, ncol = b->ncol, drive = b->drive, drive_n = b->drive_n, g1 = b->g1, k1 = b->k1, g2 = b->g2, f2_k = b->f2_k, a0 = b->a0, da = b->da, pan = b->pan;
-    int v = b->v, s1 = b->s1, s2 = b->s2, w3 = b->w3, m1 = b->m1, m2 = b->m2, t1 = b->t1, t2 = b->t2, mip1 = b->mip1, mip2 = b->mip2, f1_open = b->f1_open, f1t = b->f1t, f2t = b->f2t, route = b->route;
-    const float *per = b->per, *loss = b->loss;
-    float kb[2][SUB];
-    uint32_t i;
-            if (t1 == ENG_KIT)               /* DRUM KIT: its sub-block at once */
-                kit_block(&x->kt[0], kb[0], (int)m);
-            if (t2 == ENG_KIT)
-                kit_block(&x->kt[1], kb[1], (int)m);
-            for (i = j; i < j + m; i++) {
-                float sa, sb, sc, s, lp, bp, hp, y, y2, fm1, fm2;
-                x->ph1 = wrap1(x->ph1 + inc1);
-                x->ph2 = wrap1(x->ph2 + inc2);
-                x->ph3 = wrap1(x->ph3 + inc3);
-                sc = (l3 > 0.0f || s1 == MSRC_OSC3 || s2 == MSRC_OSC3) ? osc3(x->ph3, inc3, w3) : 0.0f;
-                fm1 = s1 == MSRC_OSC3 ? sc : x->out2;
-                fm2 = s2 == MSRC_OSC3 ? sc : x->out1;
-                sa = (l1 > 0.0f || ring > 0.0f || (m2 == MUT_FM && s2 == MSRC_OTHER))
-                         ? (t1 == ENG_FM ? fm_op(&x->fmo[0], mutate(x->ph1, m1, ma1, fm1), inc1, rat1, fb1, ix1)
-                            : t1 == ENG_PLUCK ? pluck_run(&x->pl[0], pl_buf[v][0], per[0], p1, loss[0])
-                            : t1 == ENG_RESO ? reso_out(&x->rs[0], &b->rc[0], b->eo1[0])
-                            : t1 == ENG_KIT ? kb[0][i - j]
-                            : t1 >= ENG_SAW ? misc_run(&x->ms[0], &b->mc[0], t1, inc1)
-                                         : wt_read(t1, mip1, p1, mutate(x->ph1, m1, ma1, fm1))) : 0.0f;
-                sb = (l2 > 0.0f || ring > 0.0f || (m1 == MUT_FM && s1 == MSRC_OTHER))
-                         ? (t2 == ENG_FM ? fm_op(&x->fmo[1], mutate(x->ph2, m2, ma2, fm2), inc2, rat2, fb2, ix2)
-                            : t2 == ENG_PLUCK ? pluck_run(&x->pl[1], pl_buf[v][1], per[1], p2, loss[1])
-                            : t2 == ENG_RESO ? reso_out(&x->rs[1], &b->rc[1], b->eo1[1])
-                            : t2 == ENG_KIT ? kb[1][i - j]
-                            : t2 >= ENG_SAW ? misc_run(&x->ms[1], &b->mc[1], t2, inc2)
-                                         : wt_read(t2, mip2, p2, mutate(x->ph2, m2, ma2, fm2))) : 0.0f;
-                if (m1 == MUT_FOLD)
-                    sa = fold(sa, ma1);
-                if (m2 == MUT_FOLD)
-                    sb = fold(sb, ma2);
-                x->out1 = sa;
-                x->out2 = sb;
-                x->out3 = sc;
-                s = sa * l1 + sb * l2 + sc * l3 + sa * sb * ring;
-                if (lvl_n > 0.0f) {
-                    x->ncol += (noise() - x->ncol) * ncol;
-                    s += x->ncol * lvl_n * (1.0f + 1.5f * (1.0f - ncol));
-                }
-                if (drive > 1.01f)
-                    s = fm_tanhf(s * drive) * drive_n;
-                if (f1_open) {           /* (a drum kit through a filter wide open: straight through) */
-                    y = s;
-                } else if (f1t == F1_LADDER) {
-                    lp = bp = hp = 0.0f;
-                    y = ladder(&x->f1a, &x->f1b, g1, (2.0f - k1) * 2.0f, s);
-                } else {
-                svf(&x->f1a, g1, k1, s, &lp, &bp, &hp);
-                switch (f1t) {
-                case F1_LP24: {
-                    float lp2, bp2, hp2;
-                    svf(&x->f1b, g1, fm_maxf(k1, 1.0f), lp, &lp2, &bp2, &hp2);
-                    y = lp2;
-                    break;
-                }
-                case F1_BP: y = bp; break;
-                case F1_HP: y = hp; break;
-                case F1_NOTCH: y = lp + hp; break;
-                default: y = lp; break;
-                }
-                }
-                if (f2t != F2_OFF) {
-                    float in2 = route == ROUTE_PARALLEL ? s : y;
-                    svf(&x->f2, g2, f2_k, in2, &lp, &bp, &hp);
-                    y2 = f2t == F2_HP ? hp : f2t == F2_BP ? bp : lp;
-                    y = route == ROUTE_PARALLEL ? (y + y2) * 0.6f : y2;
-                }
-                a0 += da;
-                y *= a0 * 0.4f;
-                lr[2 * i] += (int32_t)(y * (1.0f - pan) * 8388607.0f);
-                lr[2 * i + 1] += (int32_t)(y * (1.0f + pan) * 8388607.0f);
-            }
-}
 
-/* the effects and the master's soft clip, a sample at a time (from RAM) */
-static PLAT_RAM_CODE __attribute__((noinline)) void fx_block(const fxc_t *c, int32_t *lr, uint32_t j, uint32_t m, float gain)
-{
-    uint32_t i;
-    for (i = j; i < j + m; i++) {    /* the effects, the master's soft clip */
-        float l = (float)lr[2 * i] * (1.0f / 8388607.0f), r = (float)lr[2 * i + 1] * (1.0f / 8388607.0f);
-        fx_sample(c, &l, &r);
-        dc_l += (l - dc_l) * 0.0005f;
-        dc_r += (r - dc_r) * 0.0005f;
-        l = fm_tanhf((l - dc_l) * 1.1f);
-        r = fm_tanhf((r - dc_r) * 1.1f);
-        {
-            uint32_t w = weft_scope_w;
-            weft_scope[w & (SCOPE_N - 1u)] = (int16_t)((l + r) * 16383.0f);
-            weft_scope_w = w + 1u;
-        }
-        lr[2 * i] = (int32_t)(l * gain);
-        lr[2 * i + 1] = (int32_t)(r * gain);
-    }
-}
+
+int eng_code_ram = 1;                   /* (0.13.3) 1: the per-sample loops from RAM, 0: from the flash (VOICE CODE) */
+#define HOT(n) n##_r
+#define HOT_AT PLAT_RAM_CODE
+#include "engine_hot.inc"
+#undef HOT
+#undef HOT_AT
+#define HOT(n) n##_f
+#define HOT_AT
+#include "engine_hot.inc"
+#undef HOT
+#undef HOT_AT
 
 void eng_render(int32_t *lr, uint32_t n, float gain)
 {
@@ -2421,7 +1874,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                     if (t2 == ENG_RESO) vb.rc[1] = rc[1];
                     if (t1 >= ENG_SAW && t1 != ENG_KIT) vb.mc[0] = mc[0];
                     if (t2 >= ENG_SAW && t2 != ENG_KIT) vb.mc[1] = mc[1];
-                    PLAT_FAR(voice_block)(&vb, x, lr, j, m);
+                    (eng_code_ram ? PLAT_FAR(voice_block_r) : voice_block_f)(&vb, x, lr, j, m);
                 }
             }
             if ((t1 == ENG_KIT || l1 <= 0.0f) && (t2 == ENG_KIT || l2 <= 0.0f) && (t1 == ENG_KIT || t2 == ENG_KIT)
@@ -2439,7 +1892,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
         if (newest >= 0)
             for (e = 0; e < NENV; e++)
                 weft_view.env[e] = vc[newest].env[e].lvl;
-        PLAT_FAR(fx_block)(&fxc, lr, j, m, gain);
+        (eng_code_ram ? PLAT_FAR(fx_block_r) : fx_block_f)(&fxc, lr, j, m, gain);
     }
     if (!eng_voices())
         for (e = 0; e < NENV; e++)

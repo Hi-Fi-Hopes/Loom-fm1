@@ -113,6 +113,7 @@ enum {
 };
 
 extern int8_t weft_p[NPARAM];            /* the sound, as the UI sets it */
+extern int eng_code_ram;               /* (0.13.3) the per-sample loops from RAM (1) or the flash (0): VOICE CODE */
 
 /* what the engine shows the screen */
 typedef struct {

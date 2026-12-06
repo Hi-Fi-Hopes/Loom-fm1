@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.13.2"
+#define WEFT_VERSION "0.13.3"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -155,6 +155,7 @@ static const uint8_t FAM_PAD[NFAM][2] = {{45, 47}, {49, 51}, {9, 11}, {21, 23}, 
 #define PX_NONE (-1)
 #define PX_CPU (-2)                      /* VOICE: the audio's load, shown, not set */
 #define PX_SOUNDING (-3)                 /* VOICE: the voices sounding */
+#define PX_CODE (-4)                     /* MPE: (0.13.3) the sound's per-sample code from RAM or the flash (eng_code_ram) */
 enum { PIC_OSC, PIC_OSC3, PIC_MUT, PIC_MIX, PIC_FILT, PIC_ENV, PIC_LFO, PIC_ARP, PIC_FX, PIC_VOICE, PIC_MTX, PIC_MAC,
        PIC_VIS };
 typedef struct {
@@ -204,7 +205,7 @@ static const page_t PAGES[] = {
     {"VOICE", 13, FAM_SHAPE, PIC_VOICE, 0, {P_V_MODE, P_V_GLIDE, P_V_BEND, P_V_DRIFT, P_V_VOICES, P_V_TRANS, P_V_TUNE, PX_CPU}},
     {"VISUALS", 13, FAM_SHAPE, PIC_VIS, 1, {P_VIS_MODE, P_VIS_HUE, P_VIS_GAIN, P_VIS_SPEED, PX_NONE, PX_NONE, PX_NONE,
                                             PX_NONE}},
-    {"MPE", 13, FAM_SHAPE, PIC_VOICE, 2, {P_MPE_ON, P_MPE_CHANS, P_MPE_RANGE, PX_NONE, P_PRESS_DST, P_PRESS_AMT,
+    {"MPE", 13, FAM_SHAPE, PIC_VOICE, 2, {P_MPE_ON, P_MPE_CHANS, P_MPE_RANGE, PX_CODE, P_PRESS_DST, P_PRESS_AMT,
                                           P_SLIDE_DST, P_SLIDE_AMT}},
 };
 #define NPAGE ((int)(sizeof PAGES / sizeof PAGES[0]))
@@ -1240,10 +1241,21 @@ static void pad_press(int pad)           /* a module's pad (or button): its page
 
 /* a value turned by e steps; frac[] keeps the rest so a fine controller turns a short list slowly */
 static int32_t turn_rest[8];
+static void cpu_reset(void);
 static void cell_turn(int k, int e, int from_midi)
 {
     int p = page_param(ui.page, k), v, range, step = e;
     char t[16];
+    if (p == PX_CODE) {                  /* (0.13.3) RAM or flash: the load meter starts over */
+        ui.touched = k;
+        ui.touched_at = plat_ms();
+        ui.redraw |= 5;
+        if (e && (e > 0) != (eng_code_ram != 0)) {
+            eng_code_ram = e > 0;
+            cpu_reset();
+        }
+        return;
+    }
     if (p < 0)
         return;
     range = PI[p].hi - PI[p].lo;
@@ -1475,7 +1487,10 @@ static void lk_screen(void)
         }
     for (k = 0; k < 8; k++) {
         int p = page_param((int)(pg - PAGES), k);
-        if (p == PX_CPU) {
+        if (p == PX_CODE) {
+            lk_text(k, 0, "CODE");
+            lk_text(k, 1, eng_code_ram ? "RAM" : "FLASH");
+        } else if (p == PX_CPU) {
             lk_text(k, 0, "LOAD");
             int_text((int32_t)plat_cpu_pct(), t);
             text_cat(t, "%");
@@ -2136,6 +2151,37 @@ static void pic_matrix(int inst, uint16_t c)
     cv_rect(120, 4, 1, 74, C_LINE);
 }
 
+/* (0.13.3) the audio load, sampled each frame: an average (about a second) and the peak of the last 3-4 seconds */
+static float cpu_avg;
+static uint8_t cpu_pk[4];
+static uint32_t cpu_sec;
+static void cpu_reset(void)
+{
+    cpu_avg = (float)plat_cpu_pct();
+    cpu_pk[0] = cpu_pk[1] = cpu_pk[2] = cpu_pk[3] = 0;
+}
+static uint32_t cpu_peak(void)
+{
+    uint32_t m = cpu_pk[0];
+    int k;
+    for (k = 1; k < 4; k++)
+        m = cpu_pk[k] > m ? cpu_pk[k] : m;
+    return m;
+}
+static void cpu_tick(uint32_t now)
+{
+    uint32_t c = plat_cpu_pct(), sec = now / 1000u;
+    if (c > 255u)
+        c = 255u;
+    if (sec != cpu_sec) {
+        cpu_sec = sec;
+        cpu_pk[sec & 3u] = 0;
+    }
+    if (c > cpu_pk[sec & 3u])
+        cpu_pk[sec & 3u] = (uint8_t)c;
+    cpu_avg += ((float)c - cpu_avg) * 0.04f;
+}
+
 static void pic_voice(uint16_t c)
 {
     char t[16];
@@ -2143,17 +2189,23 @@ static void pic_voice(uint16_t c)
     uint32_t cpu = plat_cpu_pct();
     for (v = 0; v < NVOICE; v++)
         cv_rect(8 + v * 18, 10, 14, 14, v < nv ? c : v < lim ? C_LINE : C_BLACK);
-    cv_text(8, 30, &FONT_XS, "AUDIO LOAD", C_GRAY);
-    cv_rect(8, 46, 224, 12, C_LINE);
-    cv_rect(8, 46, (int32_t)(cpu > 100u ? 100u : cpu) * 224 / 100, 12, cpu > 85u ? RGB(255, 80, 60) : c);
-    int_text((int32_t)cpu, t);
-    text_cat(t, "%");
-    cv_text(232 - text_w(&FONT_XS, t), 30, &FONT_XS, t, C_WHITE);
+    {                                    /* (0.13.3) steady figures: the average and the peak of the last few seconds */
+        uint32_t pk = cpu_peak(), avg = (uint32_t)(cpu_avg + 0.5f);
+        char a[40] = "LOAD AVG ";
+        int_text((int32_t)avg, a + text_len(a));
+        text_cat(a, "%  PEAK ");
+        int_text((int32_t)pk, a + text_len(a));
+        text_cat(a, "%");
+        cv_text(8, 30, &FONT_XS, a, C_GRAY);
+        cv_rect(8, 46, 224, 12, C_LINE);
+        cv_rect(8, 46, (int32_t)(cpu > 100u ? 100u : cpu) * 224 / 100, 12, cpu > 85u ? RGB(255, 80, 60) : c);
+        cv_rect(8 + (int32_t)(pk > 99u ? 99u : pk) * 224 / 100, 44, 2, 16, pk > 85u ? RGB(255, 80, 60) : C_WHITE);
+    }
+    t[0] = 0;
     if (weft_view.shed) {
-        t[0] = 0;
         int_text(weft_view.shed, t);
         text_cat(t, " SHED");
-        cv_text(120 - text_w(&FONT_XS, t) / 2, 30, &FONT_XS, t, RGB(255, 120, 90));
+        cv_text(232 - text_w(&FONT_XS, t), 30, &FONT_XS, t, RGB(255, 120, 90));
     }
     {                                    /* the last MIDI message in, and the version: for checking a controller */
         char m[40];
@@ -2540,6 +2592,11 @@ static void draw_grid(void)              /* the page's eight values, as the enco
         cv_rect(x + 1, y + 2, w, h, lit ? c : bg);
         int_text(k + 1, n);
         cv_text(x + w - 8, y + h - 14, &FONT_XS, n, lit ? C_BLACK : C_DIM);
+        if (p == PX_CODE) {
+            cv_text(x + 5, y + 6, &FONT_XS, "CODE", lit ? C_BLACK : C_GRAY);
+            cv_text(x + 5, y + 24, &FONT_S, eng_code_ram ? "RAM" : "FLASH", lit ? C_BLACK : C_WHITE);
+            continue;
+        }
         if (p == PX_CPU) {
             int_text((int32_t)plat_cpu_pct(), t);
             text_cat(t, "%");
@@ -2670,6 +2727,7 @@ void app_frame(void)
     static uint8_t was_pop;
     input();
     ann_tick(now);
+    cpu_tick(now);
     if (intro_frame(now))
         return;
     if (plat_battery() != batt_shown)

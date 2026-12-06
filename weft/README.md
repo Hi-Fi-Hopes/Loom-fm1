@@ -247,3 +247,10 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
   effects and the master) now run from the FM-1's internal RAM instead of the flash, so they no longer wait on the
   flash's cache. The calculations are the same: the host renders are bit-identical to 0.13.1. About 21 KB of the
   32 KB RAM code area is used.
+
+## RAM or flash, a steadier meter (0.13.3, a test build)
+
+- MPE page (VOICE pad three times), cell 4: CODE, RAM or FLASH. It switches where the per-sample loops run
+  (weft/engine_hot.inc is compiled twice), while you play. The sound is the same either way.
+- VOICE page: LOAD AVG (about a second) and PEAK (the last 3-4 seconds), with a tick on the bar at the peak. Switching
+  CODE starts both over.
