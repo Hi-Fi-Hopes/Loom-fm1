@@ -5,7 +5,7 @@
  * The wavetables, the mutators (Loom's warps), the filter and the effects come from Loom (../dsp.c). */
 #include "weft.h"
 #include "fastmath.h"
-#include "../wavetables.h"
+#include "wt_packed.h"                /* ../wavetables.h, packed: tools/pack_wt.py */
 #include "plat.h"                        /* PLAT_POOL */
 
 _Static_assert(WT_TABLES == WEFT_TABLES, "weft.h WEFT_TABLES matches the generated tables");
@@ -51,8 +51,9 @@ static inline int mip_for(float hz)      /* the richest band limit whose top har
 
 static inline float wt_read(int t, int m, float pos, float ph)
 {
-    const int16_t(*fr)[WT_N] = WT[t][m];
-    float fp = pos * (float)(WT_FRAMES - 1), x = ph * (float)WT_N, fu, u, a, b;
+    const int16_t(*fr)[WTP_LEN] = WTP[t];
+    int sh = WTP_SHIFT[m], n = 1 << sh, off = WTP_OFF[m];
+    float fp = pos * (float)(WT_FRAMES - 1), x = ph * (float)n, fu, u, a, b;
     int f0 = (int)fp, f1, i0, i1;
     if (f0 >= WT_FRAMES - 1)
         f0 = WT_FRAMES - 2;
@@ -62,8 +63,9 @@ static inline float wt_read(int t, int m, float pos, float ph)
     fu = fp - (float)f0;
     i0 = (int)x;
     u = x - (float)i0;
-    i0 &= WT_N - 1;
-    i1 = (i0 + 1) & (WT_N - 1);
+    i0 &= n - 1;
+    i1 = ((i0 + 1) & (n - 1)) + off;
+    i0 += off;
     a = (float)fr[f0][i0] + (float)(fr[f0][i1] - fr[f0][i0]) * u;
     b = (float)fr[f1][i0] + (float)(fr[f1][i1] - fr[f1][i0]) * u;
     return (a + (b - a) * fu) * (1.0f / 32768.0f);
