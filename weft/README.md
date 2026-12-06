@@ -16,7 +16,7 @@ screen in the same 2 x 4 grid as the encoders.
 | 3 | OSC 3 | 1 | wave (sine, tri, saw, square), semi, fine, level, noise, noise colour, ring |
 | 4 | MUTATE | 2 | mode (sync, bend, PWM, mirror, FM, fold, crush), amount, FM source, level, and the oscillator's table, position, scan, fine |
 | 5 | MIXER | 1 | osc 1, osc 2, osc 3, noise, ring, drive, stereo spread, filter route |
-| 6 | FILTER | 2 | filter 1: type (LP12, LP24, BP, HP, notch), cutoff, res, drive, env amount, key track, LFO 1 amount, velocity; filter 2: type (off, LP, BP, HP), cutoff, res, route (series or parallel), env amount, key track |
+| 6 | FILTER | 2 | filter 1: type (LP12, LP24, BP, HP, notch, LADDER: a four-pole transistor-style low pass that saturates and sings at full resonance), cutoff, res, drive, env amount, key track, LFO 1 amount, velocity; filter 2: type (off, LP, BP, HP), cutoff, res, route (series or parallel), env amount, key track |
 | 7 | AMP | 1 | level, velocity, pan, spread, and ENV 1's attack, decay, sustain, release |
 | 8 | ARP | 2 | on, mode, division, octaves, gate, tempo, latch, swing; ARP 2: ratchet (1-4x), chance, length (free or 1-16 steps), velocity (played, fixed, accent, rise, random) |
 | 9 | ENV | 4 | delay, attack, hold, decay, sustain, release, destination, amount. ENV 1 is the amp's, ENV 2 the filters' |

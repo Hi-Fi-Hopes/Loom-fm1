@@ -147,6 +147,20 @@ static inline void svf(svf_t *f, float g, float k, float x, float *lp, float *bp
     *bp = v1;
     *hp = x - k * v1 - v2;
 }
+/* a four-pole transistor-style ladder (zero-delay feedback, solved each sample; the drive before it
+ * rounds it off): states in the voice's two SVFs, which LADDER leaves free. k 0..~4: 4 sings */
+static inline float ladder(svf_t *a, svf_t *b, float g, float k, float x)
+{
+    float G = g / (1.0f + g), r = 1.0f / (1.0f + g), G2 = G * G;
+    float S = G2 * G * a->ic1 * r + G2 * a->ic2 * r + G * b->ic1 * r + b->ic2 * r;
+    float y4 = (G2 * G2 * x + S) / (1.0f + k * G2 * G2), u, v, y;
+    u = fm_tanhf(x - k * y4);           /* the feedback's own saturation */
+    v = (u - a->ic1) * G; y = v + a->ic1; a->ic1 = y + v; u = y;
+    v = (u - a->ic2) * G; y = v + a->ic2; a->ic2 = y + v; u = y;
+    v = (u - b->ic1) * G; y = v + b->ic1; b->ic1 = y + v; u = y;
+    v = (u - b->ic2) * G; y = v + b->ic2; b->ic2 = y + v;
+    return y * (1.25f + 0.5f * k);          /* (the bass a high resonance takes, given back) */
+}
 static inline float g_of(float hz) { return fm_tanf(3.14159265f * fm_clampf(hz, 10.0f, 19000.0f) * INV_SR); }
 
 /* ---------------------------------------------------------- envelopes --- */
@@ -1471,6 +1485,10 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                     }
                     if (drive > 1.01f)
                         s = fm_tanhf(s * drive) * drive_n;
+                    if (f1t == F1_LADDER) {
+                        lp = bp = hp = 0.0f;
+                        y = ladder(&x->f1a, &x->f1b, g1, (2.0f - k1) * 2.0f, s);
+                    } else {
                     svf(&x->f1a, g1, k1, s, &lp, &bp, &hp);
                     switch (f1t) {
                     case F1_LP24: {
@@ -1483,6 +1501,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                     case F1_HP: y = hp; break;
                     case F1_NOTCH: y = lp + hp; break;
                     default: y = lp; break;
+                    }
                     }
                     if (f2t != F2_OFF) {
                         float in2 = route == ROUTE_PARALLEL ? s : y;

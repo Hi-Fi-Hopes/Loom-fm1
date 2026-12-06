@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.7"
+#define WEFT_VERSION "0.8"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -106,7 +106,7 @@ _Static_assert(sizeof PI / sizeof PI[0] == NPARAM, "a PI entry for every paramet
 static const char *const MUT_NAME[NMUT] = {"OFF", "SYNC", "BEND", "PWM", "MIRROR", "FM", "FOLD", "CRUSH"};
 static const char *const MSRC_NAME[NMSRC] = {"OTHER", "OSC 3"};
 static const char *const O3_NAME[NO3] = {"SINE", "TRI", "SAW", "SQUARE"};
-static const char *const F1_NAME[NF1] = {"LP12", "LP24", "BP", "HP", "NOTCH"};
+static const char *const F1_NAME[NF1] = {"LP12", "LP24", "BP", "HP", "NOTCH", "LADDER"};
 static const char *const F2_NAME[NF2] = {"OFF", "LP", "BP", "HP"};
 static const char *const ROUTE_NAME[NROUTE] = {"SERIES", "PARALLEL"};
 static const char *const D_NAME[ND] = {"NONE", "PITCH", "OSC1 PITCH", "OSC2 PITCH", "OSC1 POS", "OSC2 POS", "MUTATE 1",
@@ -1318,7 +1318,7 @@ static void pic_filter(uint16_t c)
                   bp = k * w / den;
             int32_t x = 8 + i * 2, y;
             if (!f)
-                m = ty == F1_LP24 ? lp * lp : ty == F1_BP ? bp : ty == F1_HP ? hp : ty == F1_NOTCH ? fm_fabsf(1.0f - w2) / den : lp;
+                m = ty == F1_LP24 || ty == F1_LADDER ? lp * lp : ty == F1_BP ? bp : ty == F1_HP ? hp : ty == F1_NOTCH ? fm_fabsf(1.0f - w2) / den : lp;
             else
                 m = ty == F2_HP ? hp : ty == F2_BP ? bp : lp;
             m = fm_log2f(fm_maxf(m, 1e-4f)) * 6.02f;
