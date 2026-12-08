@@ -298,3 +298,6 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
 - 0.15.3: the note limit followed the average load, but the peaks (about one and a half times the average) are what
   overload. Its estimates now rise at once with a heavier block and fall slowly, and the limit is set against 78% of
   that peak. The emulator and host are unchanged (no limit there).
+- 0.15.4: 0.15.3 still crackled. The note limit timed only Chapmania's own render; the meter (and the overload)
+  is the whole audio interrupt, with the platform's work and interrupts that cut in. The limit now takes the larger
+  of the two. The VOICE page also shows LATE n: audio blocks that came too late since the start (the crackles).

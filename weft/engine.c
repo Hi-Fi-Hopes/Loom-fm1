@@ -1946,6 +1946,10 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
 #ifndef PLAT_HOST
     {                                    /* (0.13.4) this block's share of its time: the note limit */
         float ld = (float)(plat_ticks24() - ld_t0) * (WEFT_SR / (1000000.0f * (float)PLAT_TICKS_PER_US)) / (float)n;
+        float lm = (float)plat_cpu_pct() * 0.01f;   /* (0.15.4) the meter's own load: the whole audio interrupt (USB
+                                                     * audio, the platform's work, interrupts that cut in), which this
+                                                     * block's own time leaves out; the larger of the two */
+        ld = lm > ld ? lm : ld;
         int cap;
         if (ld < 2.0f) {                 /* (a block held up by something else: not counted) */
             if (!v) {                    /* (0.15.3) fast up, slow down: the estimates follow the peaks, which are what
