@@ -309,3 +309,8 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
   only when STRETCH moves. The filters' divide is done once a block instead of every sample; the tape saturation
   and lo-fi multiply instead of divide. Dying tails no longer reach denormal numbers (slow on some processors): the
   reverb and chorus carry a floor at -360 dB and the filter and resonator states are flushed once a block.
+- 0.15.6: the FM-1's second core now renders about half the sounding voices (every other one) in each sub-block
+  while the first renders the rest and then the effects (fm1.toml cpu2, cpu2_fallback: a second core that fails is
+  given up for one core until power-off, never a restart). The voices' sums are integers, so the result is the same
+  as one core's. The note limit counts the voices a core carries. The VOICE page shows 2 CORES or 1 CORE beside the
+  version. The sine table moved to the pool (RAM .bss was nearly full).

@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.15.5"
+#define WEFT_VERSION "0.15.6"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -1365,6 +1365,7 @@ void app_init(void)
     int k;
     load_all();
     eng_init();
+    eng_two_cores = plat_cpu2_set(1) == 0;   /* (0.15.6) the second core takes half the voices (one core if it can't) */
     sc_reset();
     ui.touched = -1;
     ui.pop_p = -1;
@@ -2462,7 +2463,13 @@ static void pic_voice(uint16_t c)
             text_cat(m, "NO MIDI YET");
         }
         cv_text(8, 64, &FONT_XS, m, C_GRAY);
-        cv_text(232 - text_w(&FONT_XS, WEFT_VERSION), 64, &FONT_XS, WEFT_VERSION, C_DIM);
+        {                                /* (0.15.6) the version, and how many cores render */
+            char vt[24];
+            vt[0] = 0;
+            text_cat(vt, eng_two_cores ? "2 CORES  " : "1 CORE  ");
+            text_cat(vt, WEFT_VERSION);
+            cv_text(232 - text_w(&FONT_XS, vt), 64, &FONT_XS, vt, C_DIM);
+        }
     }
 }
 

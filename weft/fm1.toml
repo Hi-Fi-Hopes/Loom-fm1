@@ -16,3 +16,6 @@ credits = "Built on fm1-base by Charles Vestal and felucca-bsp by Leo Kuroshita.
 author = "Dan"
 description = "A polyphonic wavetable synth laid out as modules: three oscillators, two mutators, a mixer, two filters, four envelopes, four LFOs, an arpeggiator and effects. Pick a module from a controller's pads or the FM-1's buttons and its eight values follow on the encoders."
 tags = ["synth", "ambient", "midi"]
+cpu2 = true                    # (0.15.6) the second core renders about half the voices
+cpu2_fallback = true           # a second core that fails is given up (one core until power-off), no restart
+cpu2_stack = 6144              # its jobs' stack: a voice's sub-block (voice_sub, voice_block) needs ~3 KB

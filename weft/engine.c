@@ -168,7 +168,7 @@ static inline float reso_out(reso_t *s, const reso_c *c, float excite)   /* a st
  * On the FM-1 a sine worked out sample by sample (a range reduction and a 13th-degree polynomial, each step waiting
  * on the last) cost the newer engines most of their time; a table read is a few steps. The argument is in turns. */
 #define TS_N 2048
-static float ts_tab[TS_N + 1];
+static float ts_tab[TS_N + 1] PLAT_POOL;   /* (0.15.6: in the pool, the RAM's .bss is nearly full) */
 static inline float tsin(float t)        /* any t (negative too) */
 {
     float x = t * (float)TS_N, f;
@@ -1731,6 +1731,242 @@ int eng_code_ram = 1;                   /* (0.13.3) 1: the per-sample loops from
 #undef HOT
 #undef HOT_AT
 
+typedef struct {        /* (0.15.6) a block's settings for the voices, shared by both cores */
+    float o1_ratio, o2_ratio, o3_ratio, lvl1, lvl2, lvl3, lvln, ring, drive, drive_n, ncol, spread_pan, f1_cut, f1_k, f1_env, f1_key, f1_lfo, f1_vel, f2_cut, f2_k, f2_env, f2_key, amp_lvl, amp_vel, glide_c, bend_range, drift_amt, tune, m1_amt, m2_amt, pos1, pos2, scan1, scan2, rat1, rat2, fb1, fb2, eo[2][3];
+    int t1, t2, m1, m2, s1, s2, w3, f1t, f2t, route, trans;
+} eb_t;
+/* (0.15.6) one voice's sub-block: on either core (a voice's own state, pl_buf[v] and the sum it adds into lr) */
+static void voice_sub(int v, const eb_t *g, int32_t *lr, uint32_t j, uint32_t m, float inv_m, int newest)
+{
+    float o1_ratio = g->o1_ratio, o2_ratio = g->o2_ratio, o3_ratio = g->o3_ratio, lvl1 = g->lvl1, lvl2 = g->lvl2, lvl3 = g->lvl3, lvln = g->lvln, ring = g->ring, drive = g->drive, drive_n = g->drive_n, ncol = g->ncol, spread_pan = g->spread_pan, f1_cut = g->f1_cut, f1_k = g->f1_k, f1_env = g->f1_env, f1_key = g->f1_key, f1_lfo = g->f1_lfo, f1_vel = g->f1_vel, f2_cut = g->f2_cut, f2_k = g->f2_k, f2_env = g->f2_env, f2_key = g->f2_key, amp_lvl = g->amp_lvl, amp_vel = g->amp_vel, glide_c = g->glide_c, bend_range = g->bend_range, drift_amt = g->drift_amt, tune = g->tune, m1_amt = g->m1_amt, m2_amt = g->m2_amt, pos1 = g->pos1, pos2 = g->pos2, scan1 = g->scan1, scan2 = g->scan2, rat1 = g->rat1, rat2 = g->rat2, fb1 = g->fb1, fb2 = g->fb2;
+    int t1 = g->t1, t2 = g->t2, m1 = g->m1, m2 = g->m2, s1 = g->s1, s2 = g->s2, w3 = g->w3, f1t = g->f1t, f2t = g->f2t, route = g->route, trans = g->trans, f1_open, e;
+    const float (*eo)[3] = g->eo;
+    voice_t *x = &vc[v];
+    float md[ND], l1, l2, l3, a0, a1, da, pitch, inc1, inc2, inc3, p1, p2, ma1, ma2, g1, g2, oct, pan, lvl_n;
+    int mip1, mip2;
+    float ix1 = 0.0f, ix2 = 0.0f, hz1 = 0.0f, hz2 = 0.0f, per[2] = {0}, loss[2] = {0};
+    reso_c rc[2];
+    misc_c mc[2];
+    int o;
+    if (x->env[0].stage == ENV_IDLE)
+        return;
+    if (x->gate_left > 0) {      /* an arpeggiated note's gate */
+        x->gate_left -= (int32_t)m;
+        if (x->gate_left <= 0) {
+            x->gate_left = -1;
+            if (!x->released) {
+                voice_release(x);
+                x->note = -1;
+            }
+        }
+    }
+    for (e = 0; e < NENV; e++)
+        env_step(&x->env[e], &ec[e]);
+    voice_mods(x, md);
+    if (glide_c > 0.0f)
+        x->pitch = x->pitch_target + (x->pitch - x->pitch_target) * glide_c;
+    else
+        x->pitch = x->pitch_target;
+    if (drift_amt > 0.0f) {
+        x->drift_v += (noise() * 0.004f - x->drift_v * 0.002f);
+        x->drift += x->drift_v * 0.01f;
+        x->drift = fm_clampf(x->drift, -1.0f, 1.0f);
+    }
+    pitch = x->pitch + (float)trans + tune + bend_semi * bend_range + x->drift * drift_amt + md[D_PITCH] * 12.0f
+            + (x->ch ? mpe_bend[x->ch] * (float)weft_p[P_MPE_RANGE] : 0.0f);
+    {
+        float h1 = midi_hz(pitch + o1_ratio + md[D_O1_PITCH] * 12.0f);
+        float h2 = midi_hz(pitch + o2_ratio + md[D_O2_PITCH] * 12.0f);
+        float h3 = midi_hz(pitch + o3_ratio);
+        inc1 = h1 * INV_SR;
+        inc2 = h2 * INV_SR;
+        hz1 = h1;
+        hz2 = h2;
+        inc3 = fm_minf(h3 * INV_SR, 0.45f);
+        ma1 = fm_clampf(m1_amt + md[D_MUT1], 0.0f, 1.0f);
+        ma2 = fm_clampf(m2_amt + md[D_MUT2], 0.0f, 1.0f);
+        mip1 = mip_for(m1 == MUT_SYNC ? h1 * (1.0f + ma1 * 7.0f) : h1);
+        mip2 = mip_for(m2 == MUT_SYNC ? h2 * (1.0f + ma2 * 7.0f) : h2);
+    }
+    p1 = pos1 + md[D_O1_POS] * 0.5f;
+    p2 = pos2 + md[D_O2_POS] * 0.5f;
+    if (scan1 > 0.0f) {
+        x->scan_ph[0] = wrap1(x->scan_ph[0] + scan1 * (float)m * INV_SR);
+        p1 += 0.35f * (1.0f - 4.0f * fm_fabsf(x->scan_ph[0] - 0.5f));
+    }
+    if (scan2 > 0.0f) {
+        x->scan_ph[1] = wrap1(x->scan_ph[1] + scan2 * (float)m * INV_SR);
+        p2 += 0.35f * (1.0f - 4.0f * fm_fabsf(x->scan_ph[1] - 0.5f));
+    }
+    p1 = fm_clampf(p1, 0.0f, 1.0f);
+    p2 = fm_clampf(p2, 0.0f, 1.0f);
+    if (t1 == ENG_FM)
+        ix1 = fm_index(p1, hz1, rat1);
+    if (t2 == ENG_FM)
+        ix2 = fm_index(p2, hz2, rat2);
+    for (o = 0; o < 2; o++) {        /* STRING and RESONATOR: their block's set-up */
+        int t = o ? t2 : t1;
+        float hz = o ? hz2 : hz1, pp = o ? p2 : p1;
+        const float *ep = &eo[o][0];
+        if (t == ENG_PLUCK) {
+            per[o] = fm_clampf(WEFT_SR / fm_maxf(hz, 20.0f), 2.0f, (float)(PL_N - 3));
+            per[o] -= (0.5f - 0.5f * pp) / (0.5f + 0.5f * pp);   /* (the loop filter's own delay: (1-a)/a) */
+            loss[o] = fm_exp2f(-9.97f / ((0.15f + ep[0] * ep[0] * 14.0f) * WEFT_SR));   /* a sample's share of -60 dB */
+            if (x->pl[o].pluck) {
+                x->pl[o].pluck = 0;
+                pluck_excite(&x->pl[o], pl_buf[v][o], (int)(per[o] + 0.5f), ep[2], ep[1], 0.4f + 0.6f * x->vel);
+            }
+        } else if (t == ENG_KIT) {
+            kit_prep(&x->kt[o], pp, ep);
+        } else if (t >= ENG_SAW) {
+            misc_coefs(&mc[o], &x->ms[o], t, pp, ep, hz);
+        } else if (t == ENG_RESO) {
+            reso_coefs(&rc[o], hz, pp, ep[0], ep[2]);
+            if (x->rs[o].strike) {
+                x->rs[o].strike = 0;
+                x->rs[o].ex = 0.4f + 0.6f * x->vel;
+            }
+        }
+    }
+    if (v == newest) {
+        weft_view.pos[0] = p1;
+        weft_view.pos[1] = p2;
+    }
+    oct = f1_cut + f1_env * x->env[1].lvl + f1_key * (pitch - 60.0f) + f1_lfo * lfo_out[0] + f1_vel * (x->vel - 1.0f)
+          + md[D_CUT1] * 5.0f;
+    g1 = g_of(20.0f * fm_exp2f(oct));
+    f1_open = (t1 == ENG_KIT || t2 == ENG_KIT) && (f1t == F1_LP12 || f1t == F1_LP24) && oct > 9.7f;
+    if (f1_open)
+        x->f1a = x->f1b = (svf_t){0.0f, 0.0f};
+    {
+        float k1 = fm_clampf(f1_k - md[D_RES1] * 1.5f, 0.04f, 2.0f);
+        oct = f2_cut + f2_env * x->env[1].lvl + f2_key * (pitch - 60.0f) + md[D_CUT2] * 5.0f;
+        g2 = g_of(20.0f * fm_exp2f(oct));
+        a0 = x->amp_prev;
+        a1 = x->env[0].lvl * (1.0f - amp_vel * (1.0f - x->vel)) * amp_lvl * fm_clampf(1.0f + md[D_LEVEL], 0.0f, 2.0f);
+        da = (a1 - a0) * inv_m;
+        x->amp_prev = a1;
+        pan = fm_clampf(x->pan + spread_pan + md[D_PAN], -1.0f, 1.0f);
+        lvl_n = fm_clampf(lvln + md[D_NOISE] * 0.8f, 0.0f, 1.6f);
+        l1 = fm_clampf(lvl1 + md[D_MIX1], 0.0f, 1.0f);
+        l2 = fm_clampf(lvl2 + md[D_MIX2], 0.0f, 1.0f);
+        l3 = fm_clampf(lvl3 + md[D_MIX3], 0.0f, 1.0f);
+        {
+            vb_t vb;
+            vb.inc1 = inc1;
+            vb.inc2 = inc2;
+            vb.inc3 = inc3;
+            vb.l1 = l1;
+            vb.l2 = l2;
+            vb.l3 = l3;
+            vb.ring = ring;
+            vb.ma1 = ma1;
+            vb.ma2 = ma2;
+            vb.rat1 = rat1;
+            vb.rat2 = rat2;
+            vb.fb1 = fb1;
+            vb.fb2 = fb2;
+            vb.ix1 = ix1;
+            vb.ix2 = ix2;
+            vb.p1 = p1;
+            vb.p2 = p2;
+            vb.lvl_n = lvl_n;
+            vb.ncol = ncol;
+            vb.drive = drive;
+            vb.drive_n = drive_n;
+            vb.g1 = g1;
+            vb.k1 = k1;
+            vb.g2 = g2;
+            vb.f2_k = f2_k;
+            vb.a0 = a0;
+            vb.da = da;
+            vb.pan = pan;
+            vb.v = v;
+            vb.s1 = s1;
+            vb.s2 = s2;
+            vb.w3 = w3;
+            vb.m1 = m1;
+            vb.m2 = m2;
+            vb.t1 = t1;
+            vb.t2 = t2;
+            vb.mip1 = mip1;
+            vb.mip2 = mip2;
+            vb.f1_open = f1_open;
+            vb.f1t = f1t;
+            vb.f2t = f2t;
+            vb.route = route;
+            vb.per[0] = per[0]; vb.per[1] = per[1]; vb.loss[0] = loss[0]; vb.loss[1] = loss[1];
+            vb.eo1[0] = eo[0][1]; vb.eo1[1] = eo[1][1];
+            if (t1 == ENG_RESO) vb.rc[0] = rc[0];
+            if (t2 == ENG_RESO) vb.rc[1] = rc[1];
+            if (t1 >= ENG_SAW && t1 != ENG_KIT) vb.mc[0] = mc[0];
+            if (t2 >= ENG_SAW && t2 != ENG_KIT) vb.mc[1] = mc[1];
+            (eng_code_ram ? PLAT_FAR(voice_block_r) : voice_block_f)(&vb, x, lr, j, m);
+        }
+    }
+    if ((t1 == ENG_KIT || l1 <= 0.0f) && (t2 == ENG_KIT || l2 <= 0.0f) && (t1 == ENG_KIT || t2 == ENG_KIT)
+        && l3 <= 0.0f && lvl_n <= 0.0f && kit_quiet(&x->kt[0], t1 == ENG_KIT && l1 > 0.0f)
+        && kit_quiet(&x->kt[1], t2 == ENG_KIT && l2 > 0.0f)) {
+        for (e = 0; e < NENV; e++)      /* DRUM KIT: the drum has died away: the voice is free (held or not) */
+            x->env[e].stage = ENV_IDLE;
+        x->amp_prev = 0.0f;
+    }
+    if (x->env[0].stage == ENV_IDLE) {
+        x->note = -1;
+        x->gate_left = -1;
+    }
+}
+
+/* (0.15.6) the second core: in each sub-block it renders about half the sounding voices into its own buffer while
+ * this core renders the rest, then this core adds them in and runs the effects. Integer sums: the order does not
+ * change the result. One core when the second is off or failed (fm1.toml cpu2_fallback: it is given up, not a restart) */
+static int32_t c2_lr[2 * SUB];
+static struct { const eb_t *g; uint32_t m; float inv_m; int newest, n; int8_t v[NVOICE]; } c2_job;
+static void c2_run(uint32_t arg)
+{
+    int k;
+    (void)arg;
+    for (k = 0; k < 2 * SUB; k++)
+        c2_lr[k] = 0;
+    for (k = 0; k < c2_job.n; k++)
+        voice_sub(c2_job.v[k], c2_job.g, c2_lr, 0, c2_job.m, c2_job.inv_m, c2_job.newest);
+}
+int eng_two_cores;                       /* 1: the second core runs (app_init) */
+static void voices_two_cores(const eb_t *g, int32_t *lr, uint32_t j, uint32_t m, float inv_m, int newest)
+{
+    int v, k = 0, act[NVOICE], na = 0, on2 = 0;
+    uint32_t i;
+    for (v = 0; v < NVOICE; v++)
+        if (vc[v].env[0].stage != ENV_IDLE)
+            act[na++] = v;
+    if (eng_two_cores && na >= 2 && plat_cpu2_on()) {
+        c2_job.g = g;
+        c2_job.m = m;
+        c2_job.inv_m = inv_m;
+        c2_job.newest = newest;
+        c2_job.n = 0;
+        for (k = 0; k < na; k += 2)      /* every other voice, the first included: the larger half (this core also runs
+                                          * the effects) */
+            c2_job.v[c2_job.n++] = (int8_t)act[k];
+        plat_cpu2_sync();
+        on2 = plat_cpu2_run(c2_run, 0);
+    }
+    for (k = 0; k < na; k++)
+        if (!on2 || (k & 1))
+            voice_sub(act[k], g, lr, j, m, inv_m, newest);
+    if (on2) {
+        if (plat_cpu2_wait() != 0) {     /* (it dropped the job: those voices here, as one core) */
+            for (k = 0; k < na; k += 2)
+                voice_sub(act[k], g, lr, j, m, inv_m, newest);
+            eng_two_cores = 0;
+            return;
+        }
+        plat_cpu2_sync();
+        for (i = 0; i < 2u * m; i++)
+            lr[2 * j + i] += c2_lr[i];
+    }
+}
+
 void eng_render(int32_t *lr, uint32_t n, float gain)
 {
 #ifndef PLAT_HOST
@@ -1742,8 +1978,9 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     float f1_cut, f1_k, f1_env, f1_key, f1_lfo, f1_vel, f2_cut, f2_k, f2_env, f2_key, amp_lvl, amp_vel;
     float glide_c, bend_range, drift_amt, tune;
     float m1_amt, m2_amt, pos1, pos2, scan1, scan2, rat1, rat2, fb1, fb2, eo[2][3];
-    int t1, t2, m1, m2, s1, s2, w3, f1t, f2t, route, trans, f1_open;
+    int t1, t2, m1, m2, s1, s2, w3, f1t, f2t, route, trans;
     fxc_t fxc;
+    eb_t g;
     take_queue();
     weft_view.since += (float)n * INV_SR;
     nvoice_live = weft_p[P_V_VOICES] >= 1 ? (weft_p[P_V_VOICES] <= NVOICE ? weft_p[P_V_VOICES] : NVOICE) : 1;
@@ -1805,6 +2042,11 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     trans = weft_p[P_V_TRANS];
     tune = (float)weft_p[P_V_TUNE] * 0.01f;
 
+    g.o1_ratio = o1_ratio; g.o2_ratio = o2_ratio; g.o3_ratio = o3_ratio; g.lvl1 = lvl1; g.lvl2 = lvl2; g.lvl3 = lvl3; g.lvln = lvln; g.ring = ring; g.drive = drive; g.drive_n = drive_n; g.ncol = ncol; g.spread_pan = spread_pan; g.f1_cut = f1_cut; g.f1_k = f1_k; g.f1_env = f1_env; g.f1_key = f1_key; g.f1_lfo = f1_lfo; g.f1_vel = f1_vel; g.f2_cut = f2_cut; g.f2_k = f2_k; g.f2_env = f2_env; g.f2_key = f2_key; g.amp_lvl = amp_lvl; g.amp_vel = amp_vel; g.glide_c = glide_c; g.bend_range = bend_range; g.drift_amt = drift_amt; g.tune = tune; g.m1_amt = m1_amt; g.m2_amt = m2_amt; g.pos1 = pos1; g.pos2 = pos2; g.scan1 = scan1; g.scan2 = scan2; g.rat1 = rat1; g.rat2 = rat2; g.fb1 = fb1; g.fb2 = fb2; g.t1 = t1; g.t2 = t2; g.m1 = m1; g.m2 = m2; g.s1 = s1; g.s2 = s2; g.w3 = w3; g.f1t = f1t; g.f2t = f2t; g.route = route; g.trans = trans;
+    for (e = 0; e < 3; e++) {
+        g.eo[0][e] = eo[0][e];
+        g.eo[1][e] = eo[1][e];
+    }
     for (j = 0; j < n; j += SUB) {
         uint32_t m = n - j < SUB ? n - j : SUB;
         float inv_m = 1.0f / (float)m;
@@ -1822,186 +2064,12 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
             lr[2 * i] = 0;
             lr[2 * i + 1] = 0;
         }
-        for (v = 0; v < NVOICE; v++) {
-            voice_t *x = &vc[v];
-            float md[ND], l1, l2, l3, a0, a1, da, pitch, inc1, inc2, inc3, p1, p2, ma1, ma2, g1, g2, oct, pan, lvl_n;
-            int mip1, mip2;
-            float ix1 = 0.0f, ix2 = 0.0f, hz1 = 0.0f, hz2 = 0.0f, per[2] = {0}, loss[2] = {0};
-            reso_c rc[2];
-            misc_c mc[2];
-            int o;
-            if (x->env[0].stage == ENV_IDLE)
-                continue;
-            if (x->gate_left > 0) {      /* an arpeggiated note's gate */
-                x->gate_left -= (int32_t)m;
-                if (x->gate_left <= 0) {
-                    x->gate_left = -1;
-                    if (!x->released) {
-                        voice_release(x);
-                        x->note = -1;
-                    }
-                }
-            }
-            for (e = 0; e < NENV; e++)
-                env_step(&x->env[e], &ec[e]);
-            if (x->age > newest_age) {
-                newest_age = x->age;
+        for (v = 0; v < NVOICE; v++)      /* (the newest sounding voice: the pictures follow it) */
+            if (vc[v].env[0].stage != ENV_IDLE && vc[v].age > newest_age) {
+                newest_age = vc[v].age;
                 newest = v;
             }
-            voice_mods(x, md);
-            if (glide_c > 0.0f)
-                x->pitch = x->pitch_target + (x->pitch - x->pitch_target) * glide_c;
-            else
-                x->pitch = x->pitch_target;
-            if (drift_amt > 0.0f) {
-                x->drift_v += (noise() * 0.004f - x->drift_v * 0.002f);
-                x->drift += x->drift_v * 0.01f;
-                x->drift = fm_clampf(x->drift, -1.0f, 1.0f);
-            }
-            pitch = x->pitch + (float)trans + tune + bend_semi * bend_range + x->drift * drift_amt + md[D_PITCH] * 12.0f
-                    + (x->ch ? mpe_bend[x->ch] * (float)weft_p[P_MPE_RANGE] : 0.0f);
-            {
-                float h1 = midi_hz(pitch + o1_ratio + md[D_O1_PITCH] * 12.0f);
-                float h2 = midi_hz(pitch + o2_ratio + md[D_O2_PITCH] * 12.0f);
-                float h3 = midi_hz(pitch + o3_ratio);
-                inc1 = h1 * INV_SR;
-                inc2 = h2 * INV_SR;
-                hz1 = h1;
-                hz2 = h2;
-                inc3 = fm_minf(h3 * INV_SR, 0.45f);
-                ma1 = fm_clampf(m1_amt + md[D_MUT1], 0.0f, 1.0f);
-                ma2 = fm_clampf(m2_amt + md[D_MUT2], 0.0f, 1.0f);
-                mip1 = mip_for(m1 == MUT_SYNC ? h1 * (1.0f + ma1 * 7.0f) : h1);
-                mip2 = mip_for(m2 == MUT_SYNC ? h2 * (1.0f + ma2 * 7.0f) : h2);
-            }
-            p1 = pos1 + md[D_O1_POS] * 0.5f;
-            p2 = pos2 + md[D_O2_POS] * 0.5f;
-            if (scan1 > 0.0f) {
-                x->scan_ph[0] = wrap1(x->scan_ph[0] + scan1 * (float)m * INV_SR);
-                p1 += 0.35f * (1.0f - 4.0f * fm_fabsf(x->scan_ph[0] - 0.5f));
-            }
-            if (scan2 > 0.0f) {
-                x->scan_ph[1] = wrap1(x->scan_ph[1] + scan2 * (float)m * INV_SR);
-                p2 += 0.35f * (1.0f - 4.0f * fm_fabsf(x->scan_ph[1] - 0.5f));
-            }
-            p1 = fm_clampf(p1, 0.0f, 1.0f);
-            p2 = fm_clampf(p2, 0.0f, 1.0f);
-            if (t1 == ENG_FM)
-                ix1 = fm_index(p1, hz1, rat1);
-            if (t2 == ENG_FM)
-                ix2 = fm_index(p2, hz2, rat2);
-            for (o = 0; o < 2; o++) {        /* STRING and RESONATOR: their block's set-up */
-                int t = o ? t2 : t1;
-                float hz = o ? hz2 : hz1, pp = o ? p2 : p1;
-                const float *ep = &eo[o][0];
-                if (t == ENG_PLUCK) {
-                    per[o] = fm_clampf(WEFT_SR / fm_maxf(hz, 20.0f), 2.0f, (float)(PL_N - 3));
-                    per[o] -= (0.5f - 0.5f * pp) / (0.5f + 0.5f * pp);   /* (the loop filter's own delay: (1-a)/a) */
-                    loss[o] = fm_exp2f(-9.97f / ((0.15f + ep[0] * ep[0] * 14.0f) * WEFT_SR));   /* a sample's share of -60 dB */
-                    if (x->pl[o].pluck) {
-                        x->pl[o].pluck = 0;
-                        pluck_excite(&x->pl[o], pl_buf[v][o], (int)(per[o] + 0.5f), ep[2], ep[1], 0.4f + 0.6f * x->vel);
-                    }
-                } else if (t == ENG_KIT) {
-                    kit_prep(&x->kt[o], pp, ep);
-                } else if (t >= ENG_SAW) {
-                    misc_coefs(&mc[o], &x->ms[o], t, pp, ep, hz);
-                } else if (t == ENG_RESO) {
-                    reso_coefs(&rc[o], hz, pp, ep[0], ep[2]);
-                    if (x->rs[o].strike) {
-                        x->rs[o].strike = 0;
-                        x->rs[o].ex = 0.4f + 0.6f * x->vel;
-                    }
-                }
-            }
-            if (v == newest) {
-                weft_view.pos[0] = p1;
-                weft_view.pos[1] = p2;
-            }
-            oct = f1_cut + f1_env * x->env[1].lvl + f1_key * (pitch - 60.0f) + f1_lfo * lfo_out[0] + f1_vel * (x->vel - 1.0f)
-                  + md[D_CUT1] * 5.0f;
-            g1 = g_of(20.0f * fm_exp2f(oct));
-            f1_open = (t1 == ENG_KIT || t2 == ENG_KIT) && (f1t == F1_LP12 || f1t == F1_LP24) && oct > 9.7f;
-            if (f1_open)
-                x->f1a = x->f1b = (svf_t){0.0f, 0.0f};
-            {
-                float k1 = fm_clampf(f1_k - md[D_RES1] * 1.5f, 0.04f, 2.0f);
-                oct = f2_cut + f2_env * x->env[1].lvl + f2_key * (pitch - 60.0f) + md[D_CUT2] * 5.0f;
-                g2 = g_of(20.0f * fm_exp2f(oct));
-                a0 = x->amp_prev;
-                a1 = x->env[0].lvl * (1.0f - amp_vel * (1.0f - x->vel)) * amp_lvl * fm_clampf(1.0f + md[D_LEVEL], 0.0f, 2.0f);
-                da = (a1 - a0) * inv_m;
-                x->amp_prev = a1;
-                pan = fm_clampf(x->pan + spread_pan + md[D_PAN], -1.0f, 1.0f);
-                lvl_n = fm_clampf(lvln + md[D_NOISE] * 0.8f, 0.0f, 1.6f);
-                l1 = fm_clampf(lvl1 + md[D_MIX1], 0.0f, 1.0f);
-                l2 = fm_clampf(lvl2 + md[D_MIX2], 0.0f, 1.0f);
-                l3 = fm_clampf(lvl3 + md[D_MIX3], 0.0f, 1.0f);
-                {
-                    vb_t vb;
-                    vb.inc1 = inc1;
-                    vb.inc2 = inc2;
-                    vb.inc3 = inc3;
-                    vb.l1 = l1;
-                    vb.l2 = l2;
-                    vb.l3 = l3;
-                    vb.ring = ring;
-                    vb.ma1 = ma1;
-                    vb.ma2 = ma2;
-                    vb.rat1 = rat1;
-                    vb.rat2 = rat2;
-                    vb.fb1 = fb1;
-                    vb.fb2 = fb2;
-                    vb.ix1 = ix1;
-                    vb.ix2 = ix2;
-                    vb.p1 = p1;
-                    vb.p2 = p2;
-                    vb.lvl_n = lvl_n;
-                    vb.ncol = ncol;
-                    vb.drive = drive;
-                    vb.drive_n = drive_n;
-                    vb.g1 = g1;
-                    vb.k1 = k1;
-                    vb.g2 = g2;
-                    vb.f2_k = f2_k;
-                    vb.a0 = a0;
-                    vb.da = da;
-                    vb.pan = pan;
-                    vb.v = v;
-                    vb.s1 = s1;
-                    vb.s2 = s2;
-                    vb.w3 = w3;
-                    vb.m1 = m1;
-                    vb.m2 = m2;
-                    vb.t1 = t1;
-                    vb.t2 = t2;
-                    vb.mip1 = mip1;
-                    vb.mip2 = mip2;
-                    vb.f1_open = f1_open;
-                    vb.f1t = f1t;
-                    vb.f2t = f2t;
-                    vb.route = route;
-                    vb.per[0] = per[0]; vb.per[1] = per[1]; vb.loss[0] = loss[0]; vb.loss[1] = loss[1];
-                    vb.eo1[0] = eo[0][1]; vb.eo1[1] = eo[1][1];
-                    if (t1 == ENG_RESO) vb.rc[0] = rc[0];
-                    if (t2 == ENG_RESO) vb.rc[1] = rc[1];
-                    if (t1 >= ENG_SAW && t1 != ENG_KIT) vb.mc[0] = mc[0];
-                    if (t2 >= ENG_SAW && t2 != ENG_KIT) vb.mc[1] = mc[1];
-                    (eng_code_ram ? PLAT_FAR(voice_block_r) : voice_block_f)(&vb, x, lr, j, m);
-                }
-            }
-            if ((t1 == ENG_KIT || l1 <= 0.0f) && (t2 == ENG_KIT || l2 <= 0.0f) && (t1 == ENG_KIT || t2 == ENG_KIT)
-                && l3 <= 0.0f && lvl_n <= 0.0f && kit_quiet(&x->kt[0], t1 == ENG_KIT && l1 > 0.0f)
-                && kit_quiet(&x->kt[1], t2 == ENG_KIT && l2 > 0.0f)) {
-                for (e = 0; e < NENV; e++)      /* DRUM KIT: the drum has died away: the voice is free (held or not) */
-                    x->env[e].stage = ENV_IDLE;
-                x->amp_prev = 0.0f;
-            }
-            if (x->env[0].stage == ENV_IDLE) {
-                x->note = -1;
-                x->gate_left = -1;
-            }
-        }
+        voices_two_cores(&g, lr, j, m, inv_m, newest);
         if (newest >= 0)
             for (e = 0; e < NENV; e++)
                 weft_view.env[e] = vc[newest].env[e].lvl;
@@ -2024,12 +2092,16 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                                           * overload (the average was well under them: AVG 50 with PEAK 77) */
                 ld_idle += (ld - ld_idle) * (ld > ld_idle ? 0.2f : 0.002f);
             } else {
-                float pv = (ld - ld_idle) / (float)v;
+                int un = eng_two_cores && v >= 2 ? (v + 1) / 2 : v;   /* (0.15.6) with two cores, the voices
+                                                                * a core renders: the time goes with those */
+                float pv = (ld - ld_idle) / (float)un;
                 if (pv > 0.005f)
                     ld_voice += (pv - ld_voice) * (pv > ld_voice ? 0.2f : 0.002f);
             }
         }
         cap = (int)((LD_BUDGET - ld_idle) / ld_voice);
+        if (eng_two_cores && cap >= 1)
+            cap *= 2;                    /* (0.15.6) each core takes half */
         ld_cap = cap < 1 ? 1 : cap > NVOICE ? NVOICE : cap;
         weft_view.cap = (uint8_t)ld_cap;
     }
