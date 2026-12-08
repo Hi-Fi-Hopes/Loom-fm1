@@ -295,3 +295,6 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
 - 0.15.2: many presets went past the master's soft clip with two to four notes (peaks 1-3.6 before it), which
   distorted chords. A limiter now sits before the soft clip: it turns the whole sound down smoothly when it passes
   0.65 (instant attack, about 190 ms release), so a single note sounds as before and chords no longer distort.
+- 0.15.3: the note limit followed the average load, but the peaks (about one and a half times the average) are what
+  overload. Its estimates now rise at once with a heavier block and fall slowly, and the limit is set against 78% of
+  that peak. The emulator and host are unchanged (no limit there).

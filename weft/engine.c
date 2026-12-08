@@ -732,7 +732,7 @@ static int nvoice_live = 6;
  * with some the share of a voice; a new note may take a free voice only while the fixed part and one voice more
  * stay under LD_BUDGET of the time a block has, else it takes the place of the oldest note (a released one first).
  * The host renders with every voice (its tests are the same each run). */
-#define LD_BUDGET 0.60f                  /* (0.14: 0.68 left MPE playing in the 80s) */
+#define LD_BUDGET 0.78f                  /* (0.15.3: of the PEAK load; the estimates below follow the peaks) */
 uint32_t eng_t0;                         /* (0.14) when the audio interrupt began (app_render): the MIDI read counted too */
 static float ld_idle = 0.25f, ld_voice = 0.10f;
 static int ld_cap = NVOICE;
@@ -1948,12 +1948,13 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
         float ld = (float)(plat_ticks24() - ld_t0) * (WEFT_SR / (1000000.0f * (float)PLAT_TICKS_PER_US)) / (float)n;
         int cap;
         if (ld < 2.0f) {                 /* (a block held up by something else: not counted) */
-            if (!v) {
-                ld_idle += (ld - ld_idle) * 0.05f;
+            if (!v) {                    /* (0.15.3) fast up, slow down: the estimates follow the peaks, which are what
+                                          * overload (the average was well under them: AVG 50 with PEAK 77) */
+                ld_idle += (ld - ld_idle) * (ld > ld_idle ? 0.2f : 0.002f);
             } else {
                 float pv = (ld - ld_idle) / (float)v;
                 if (pv > 0.005f)
-                    ld_voice += (pv - ld_voice) * 0.03f;
+                    ld_voice += (pv - ld_voice) * (pv > ld_voice ? 0.2f : 0.002f);
             }
         }
         cap = (int)((LD_BUDGET - ld_idle) / ld_voice);
