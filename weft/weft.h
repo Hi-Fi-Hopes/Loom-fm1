@@ -74,6 +74,8 @@ enum {
     P_DK_SEL, P_DK_TUNE, P_DK_LVL, P_DK, P_DK_END = P_DK + 24,
     /* (0.14) MIDI channels, kept across presets like the visuals: the keys' (0 OMNI, 1-16) and the controller's */
     P_MIDI_KEYS = P_DK_END, P_MIDI_CTL,
+    /* (0.15) the keys' scale, kept across presets too: what the keys do with it, its root and the scale */
+    P_SC_MODE, P_SC_ROOT, P_SC_SCALE,
     NPARAM
 };
 /* an envelope's and an LFO's own parameters, from its base */

@@ -277,3 +277,14 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
   pad lights and screen (the other unit may have drawn on them).
 - The note limit (0.13.4) now counts the time spent reading MIDI (an MPE controller sends a stream of pressure and
   slide) and keeps more headroom (60% instead of 68%).
+
+## Scales for the keys (0.15)
+
+- SCALE page (the ARP pad three times): KEY MODE, ROOT and SCALE, kept across presets and saved. They act on every
+  key: the controller's (on KEYS CH, MPE member channels too) and the FM-1's own.
+- KEY MODE: OFF; SNAP (the nearest note of the scale, the lower of two as near); SNAP UP; SNAP DOWN; FILTER (notes
+  outside the scale play nothing); EASY (the white keys play the scale in turn, middle C its root; black keys
+  nothing); ALL KEYS (every key the next note of the scale, middle C its root).
+- Scales: MAJOR, MINOR, HARM MINOR, MEL MINOR, DORIAN, PHRYGIAN, LYDIAN, MIXOLYDIAN, LOCRIAN, MAJ PENTA, MIN PENTA, BLUES, MAJ BLUES, WHOLE TONE, DIM HALF, DIM WHOLE, HUNGARIAN, DBL HARMONIC, PHRYG DOM, LYDIAN DOM, ALTERED, NEAPOL MAJ, NEAPOL MIN, PERSIAN, ENIGMATIC, BHAIRAV, HIRAJOSHI, IN SEN, IWATO, KUMOI, PELOG, YO, EGYPTIAN, LYDIAN AUG, PROMETHEUS, MAJOR 6TH, MAJ TRIAD, MIN TRIAD, SUS 2, SUS 4, MAJ 7TH, MIN 7TH, ADD 9, FIFTHS, OCTAVES, CHROMATIC.
+- Two keys that land on one note hold it until both let go; a note held while the scale changes lets go as it began.
+- A module's pages no longer need to sit side by side in the page list (SCALE is the ARP pad's third page).

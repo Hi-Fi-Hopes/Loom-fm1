@@ -28,12 +28,12 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.14"
+#define WEFT_VERSION "0.15"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
        K_AMODE, K_ADIV, K_DTIME, K_TEMPO, K_OCT, K_SEMI, K_CENT, K_PCT, K_PHASE, K_VOICES,
-       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS, K_MTSRC, K_VIS, K_HUE, K_RATIO, K_DRUM, K_DLVL, K_MIDICH };
+       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS, K_MTSRC, K_VIS, K_HUE, K_RATIO, K_DRUM, K_DLVL, K_MIDICH, K_SCMODE, K_ROOT, K_SCALE };
 typedef struct {
     const char *name;
     int8_t lo, hi, def;
@@ -50,6 +50,61 @@ typedef struct {
 #define MT_PI                                                                                                        \
     {"SOURCE", 0, NMS - 1, MS_NONE, K_MTSRC}, {"DEST", 0, ND - 1, D_NONE, K_DEST}, {"AMOUNT", -64, 63, 0, K_SIGNED},       \
     {"VIA", 0, NMS - 1, MS_NONE, K_MTSRC}
+/* (0.15) the keys' scales: a name and its notes (bit n: n semitones over the root) */
+typedef struct { const char *name, *sh; uint16_t mask; } scale_t;   /* (sh: the grid's) */
+static const scale_t SCALES[] = {
+    {"MAJOR", "MAJOR", 0xAB5u},
+    {"MINOR", "MINOR", 0x5ADu},
+    {"HARM MINOR", "HARM MIN", 0x9ADu},
+    {"MEL MINOR", "MEL MIN", 0xAADu},
+    {"DORIAN", "DORIAN", 0x6ADu},
+    {"PHRYGIAN", "PHRYGIAN", 0x5ABu},
+    {"LYDIAN", "LYDIAN", 0xAD5u},
+    {"MIXOLYDIAN", "MIXOLYD", 0x6B5u},
+    {"LOCRIAN", "LOCRIAN", 0x56Bu},
+    {"MAJ PENTA", "MAJ PENT", 0x295u},
+    {"MIN PENTA", "MIN PENT", 0x4A9u},
+    {"BLUES", "BLUES", 0x4E9u},
+    {"MAJ BLUES", "MAJ BLUE", 0x29Du},
+    {"WHOLE TONE", "WHOLE T", 0x555u},
+    {"DIM HALF", "DIM HW", 0x6DBu},
+    {"DIM WHOLE", "DIM WH", 0xB6Du},
+    {"HUNGARIAN", "HUNGAR", 0x9CDu},
+    {"DBL HARMONIC", "DBL HARM", 0x9B3u},
+    {"PHRYG DOM", "PHR DOM", 0x5B3u},
+    {"LYDIAN DOM", "LYD DOM", 0x6D5u},
+    {"ALTERED", "ALTERED", 0x55Bu},
+    {"NEAPOL MAJ", "NEAP MAJ", 0xAABu},
+    {"NEAPOL MIN", "NEAP MIN", 0x9ABu},
+    {"PERSIAN", "PERSIAN", 0x973u},
+    {"ENIGMATIC", "ENIGMA", 0xD53u},
+    {"BHAIRAV", "BHAIRAV", 0x9B3u},
+    {"HIRAJOSHI", "HIRAJO", 0x18Du},
+    {"IN SEN", "IN SEN", 0x4A3u},
+    {"IWATO", "IWATO", 0x463u},
+    {"KUMOI", "KUMOI", 0x28Du},
+    {"PELOG", "PELOG", 0x18Bu},
+    {"YO", "YO", 0x2A5u},
+    {"EGYPTIAN", "EGYPTIAN", 0x4A5u},
+    {"LYDIAN AUG", "LYD AUG", 0xB55u},
+    {"PROMETHEUS", "PROMETH", 0x655u},
+    {"MAJOR 6TH", "MAJ 6TH", 0xBB5u},
+    {"MAJ TRIAD", "MAJ TRI", 0x091u},
+    {"MIN TRIAD", "MIN TRI", 0x089u},
+    {"SUS 2", "SUS 2", 0x085u},
+    {"SUS 4", "SUS 4", 0x0A1u},
+    {"MAJ 7TH", "MAJ 7TH", 0x891u},
+    {"MIN 7TH", "MIN 7TH", 0x489u},
+    {"ADD 9", "ADD 9", 0x095u},
+    {"FIFTHS", "FIFTHS", 0x081u},
+    {"OCTAVES", "OCTAVES", 0x001u},
+    {"CHROMATIC", "CHROMA", 0xFFFu},
+};
+#define NSCALE ((int)(sizeof SCALES / sizeof SCALES[0]))
+enum { SCM_OFF, SCM_SNAP, SCM_UP, SCM_DOWN, SCM_FILTER, SCM_EASY, SCM_ALL, NSCM };
+static const char *const SCM_NAME[NSCM] = {"OFF", "SNAP", "SNAP UP", "SNAP DOWN", "FILTER", "EASY", "ALL KEYS"};
+static const char *const ROOT_NAME[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+
 static const pinfo_t PI[NPARAM] = {
     {"TABLE", 0, NOSCT - 1, 0, K_TABLE}, {"POSITION", 0, 127, 0, K_NUM}, {"SCAN", 0, 127, 0, K_NUM},
     {"SEMI", -24, 24, 0, K_SEMI}, {"FINE", -50, 50, 0, K_CENT},
@@ -107,6 +162,7 @@ static const pinfo_t PI[NPARAM] = {
     {"DRUM", 0, 23, 0, K_DRUM}, {"DR TUNE", -12, 12, 0, K_SEMI}, {"DR LEVEL", 0, 9, 7, K_DLVL},
     {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM},
     {"KEYS CH", 0, 16, 0, K_MIDICH}, {"CTRL CH", 1, 16, 15, K_NUM},
+    {"KEY MODE", 0, NSCM - 1, 0, K_SCMODE}, {"ROOT", 0, 11, 0, K_ROOT}, {"SCALE", 0, NSCALE - 1, 0, K_SCALE},
 };
 _Static_assert(sizeof PI / sizeof PI[0] == NPARAM, "a PI entry for every parameter");
 
@@ -158,7 +214,7 @@ static const uint8_t FAM_PAD[NFAM][2] = {{45, 47}, {49, 51}, {9, 11}, {21, 23}, 
 #define PX_SOUNDING (-3)                 /* VOICE: the voices sounding */
 #define PX_CODE (-4)                     /* MPE: (0.13.3) the sound's per-sample code from RAM or the flash (eng_code_ram) */
 enum { PIC_OSC, PIC_OSC3, PIC_MUT, PIC_MIX, PIC_FILT, PIC_ENV, PIC_LFO, PIC_ARP, PIC_FX, PIC_VOICE, PIC_MTX, PIC_MAC,
-       PIC_VIS };
+       PIC_VIS, PIC_SCALE };
 typedef struct {
     const char *title;
     uint8_t pad, fam, pic, inst;
@@ -209,6 +265,7 @@ static const page_t PAGES[] = {
     {"MPE", 13, FAM_SHAPE, PIC_VOICE, 2, {P_MPE_ON, P_MPE_CHANS, P_MPE_RANGE, PX_CODE, P_PRESS_DST, P_PRESS_AMT,
                                           P_SLIDE_DST, P_SLIDE_AMT}},
     {"MIDI", 13, FAM_SHAPE, PIC_VOICE, 3, {P_MIDI_KEYS, P_MIDI_CTL, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE}},
+    {"SCALE", 7, FAM_FX, PIC_SCALE, 2, {P_SC_MODE, P_SC_ROOT, P_SC_SCALE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE}},
 };
 #define NPAGE ((int)(sizeof PAGES / sizeof PAGES[0]))
 #define NPAD 16
@@ -223,7 +280,7 @@ static const char *const SUB_TITLE[] = {"OSCILLATOR 1", "OSC 1: ITS ENGINE", "OS
                                         "MATRIX SLOTS 3 AND 4", "MATRIX SLOTS 5 AND 6", "MATRIX SLOTS 7 AND 8",
                                         "MACROS: MATRIX SOURCES", "CHORUS / PHASER",
                                         "DELAY / TAPE", "REVERB / SHIMMER", "LO-FI / EQ / WIDTH",
-                                        "VOICE", "VISUALS", "MPE: PER-NOTE CONTROL", "MIDI CHANNELS"};
+                                        "VOICE", "VISUALS", "MPE: PER-NOTE CONTROL", "MIDI CHANNELS", "SCALE: THE KEYS"};
 _Static_assert(sizeof SUB_TITLE / sizeof SUB_TITLE[0] == sizeof PAGES / sizeof PAGES[0], "a subtitle a page");
 
 /* an engine page's knobs follow its oscillator's engine: FM's RATIO, FEEDBACK and SCAN, or the other engines'
@@ -366,6 +423,9 @@ static void param_text(int p, int v, char *b, int short_dest)
     case K_DEST: text_cat(b, (short_dest ? D_SHORT : D_NAME)[(uint32_t)v % ND]); break;
     case K_LSHAPE: text_cat(b, LS_NAME[(uint32_t)v % NLS]); break;
     case K_ONOFF: text_cat(b, v ? "ON" : "OFF"); break;
+    case K_SCMODE: text_cat(b, SCM_NAME[(uint32_t)v % NSCM]); break;
+    case K_ROOT: text_cat(b, ROOT_NAME[(uint32_t)v % 12u]); break;
+    case K_SCALE: text_cat(b, short_dest ? SCALES[(uint32_t)v % NSCALE].sh : SCALES[(uint32_t)v % NSCALE].name); break;
     case K_MIDICH: if (v) int_text(v, b + text_len(b)); else text_cat(b, "OMNI"); break;
     case K_KEY: text_cat(b, v ? "KEY" : "FREE"); break;
     case K_VMODE: text_cat(b, VM_NAME[(uint32_t)v % NVM]); break;
@@ -975,9 +1035,11 @@ static void preset_recall(int i)
 {
     int k;
     char t[20], b[20];
-    int8_t vis[P_KEEP_END - P_VIS_MODE], mch[2] = {weft_p[P_MIDI_KEYS], weft_p[P_MIDI_CTL]};
-    for (k = 0; k < P_KEEP_END - P_VIS_MODE; k++)   /* (the visuals, the MPE set-up and the MIDI channels stay) */
+    int8_t vis[P_KEEP_END - P_VIS_MODE], mch[NPARAM - P_MIDI_KEYS];
+    for (k = 0; k < P_KEEP_END - P_VIS_MODE; k++)   /* (the visuals, the MPE set-up, MIDI channels and scale stay) */
         vis[k] = weft_p[P_VIS_MODE + k];
+    for (k = 0; k < NPARAM - P_MIDI_KEYS; k++)
+        mch[k] = weft_p[P_MIDI_KEYS + k];
     ui.preset = (i % NPRESET + NPRESET) % NPRESET;
     if (ui.preset < WEFT_BASE) {         /* Loom's: INIT with the values it names */
         const loom_preset_t *lp = &LOOM[ui.preset];
@@ -998,8 +1060,8 @@ static void preset_recall(int i)
     }
     for (k = 0; k < P_KEEP_END - P_VIS_MODE; k++)
         weft_p[P_VIS_MODE + k] = vis[k];
-    weft_p[P_MIDI_KEYS] = mch[0];
-    weft_p[P_MIDI_CTL] = mch[1];
+    for (k = 0; k < NPARAM - P_MIDI_KEYS; k++)
+        weft_p[P_MIDI_KEYS + k] = mch[k];
     dk_view();
     ui.edited = 0;
     ui.dirty = 1;
@@ -1101,6 +1163,83 @@ static void midi_ctl(uint32_t st, uint32_t d1, uint32_t d2)
     }
 }
 
+/* (0.15) a key's note through the scale: the note to play, or -1 for none (FILTER's wrong notes, EASY's black keys) */
+static const int8_t WHITE_OF[12] = {0, -1, 1, -1, 2, 3, -1, 4, -1, 5, -1, 6};
+static int scale_map(int note)
+{
+    int mode = weft_p[P_SC_MODE], root = weft_p[P_SC_ROOT], d, n = 0, k, out;
+    uint32_t m = SCALES[(uint32_t)weft_p[P_SC_SCALE] % NSCALE].mask;
+    int8_t deg[12];
+    int pc = ((note - root) % 12 + 12) % 12;
+    if (mode == SCM_OFF)
+        return note;
+    for (d = 0; d < 12; d++)
+        if (m >> d & 1u)
+            deg[n++] = (int8_t)d;
+    switch (mode) {
+    case SCM_SNAP:                       /* the nearest note of the scale (the lower of two as near) */
+        for (d = 0; d < 7; d++) {
+            if (m >> ((pc - d + 12) % 12) & 1u)
+                return note - d >= 0 ? note - d : note - d + 12;
+            if (m >> ((pc + d) % 12) & 1u)
+                return note + d <= 127 ? note + d : note + d - 12;
+        }
+        return note;
+    case SCM_UP:
+        for (d = 0; d < 12 && !(m >> ((pc + d) % 12) & 1u); d++)
+            ;
+        return note + d <= 127 ? note + d : note + d - 12;
+    case SCM_DOWN:
+        for (d = 0; d < 12 && !(m >> ((pc - d + 12) % 12) & 1u); d++)
+            ;
+        return note - d >= 0 ? note - d : note - d + 12;
+    case SCM_FILTER:
+        return m >> pc & 1u ? note : -1;
+    case SCM_EASY:                       /* the white keys: the scale's notes in turn, from the root at middle C */
+        if (WHITE_OF[note % 12] < 0)
+            return -1;
+        k = (note / 12) * 7 + WHITE_OF[note % 12] - 35;
+        break;
+    default:                             /* ALL KEYS: every key the next note of the scale */
+        k = note - 60;
+        break;
+    }
+    out = 60 + root + 12 * (k >= 0 ? k / n : -((-k + n - 1) / n)) + deg[((k % n) + n) % n];
+    return out >= 0 && out <= 127 ? out : -1;
+}
+/* what each key held plays (per channel; -1 none) and how many keys hold each note (two keys may snap to one) */
+static int8_t sc_out[16][128];
+static uint8_t sc_cnt[16][128];
+static int sc_on(uint32_t ch, int note)
+{
+    int o = scale_map(note);
+    if (sc_out[ch][note] >= 0 && sc_cnt[ch][sc_out[ch][note]])   /* (the same key again before its release) */
+        sc_cnt[ch][sc_out[ch][note]]--;
+    sc_out[ch][note] = (int8_t)o;
+    if (o >= 0 && sc_cnt[ch][o] < 255u)
+        sc_cnt[ch][o]++;
+    return o;
+}
+static int sc_off(uint32_t ch, int note)  /* the note to let go, or -1 (none, or another key still holds it) */
+{
+    int o = sc_out[ch][note];
+    sc_out[ch][note] = -1;
+    if (o < 0)
+        return -1;
+    if (sc_cnt[ch][o] && --sc_cnt[ch][o])
+        return -1;
+    return o;
+}
+static void sc_reset(void)
+{
+    int c, k;
+    for (c = 0; c < 16; c++)
+        for (k = 0; k < 128; k++) {
+            sc_out[c][k] = -1;
+            sc_cnt[c][k] = 0;
+        }
+}
+
 static void midi_in(void)                /* the audio interrupt, before the engine */
 {
     uint32_t pkt;
@@ -1131,6 +1270,7 @@ static void midi_in(void)                /* the audio interrupt, before the engi
         }
         if (ty == 0xB0u && (d1 == 120u || d1 == 123u)) {
             eng_isr_all_off();
+            sc_reset();
             continue;
         }
         if ((st & 0x0Fu) == MIDI_CTL_CH && (ty == 0xA0u || ty == 0xD0u)) {   /* the pads' pressure: the whole sound's */
@@ -1143,10 +1283,14 @@ static void midi_in(void)                /* the audio interrupt, before the engi
         }
         if (weft_p[P_MPE_ON] && (st & 0x0Fu) >= 1u && (st & 0x0Fu) <= (uint32_t)weft_p[P_MPE_CHANS]) {
             uint32_t ch = st & 0x0Fu;    /* an MPE member channel: one note, its own bend, pressure and slide */
-            if (ty == 0x90u && d2)
-                eng_isr_note_on_ch((int)d1, (int)d2, (int)ch);
-            else if (ty == 0x80u || ty == 0x90u)
-                eng_isr_note_off_ch((int)d1, (int)ch);
+            int o;
+            if (ty == 0x90u && d2) {
+                if ((o = sc_on(ch, (int)d1)) >= 0)
+                    eng_isr_note_on_ch(o, (int)d2, (int)ch);
+            } else if (ty == 0x80u || ty == 0x90u) {
+                if ((o = sc_off(ch, (int)d1)) >= 0)
+                    eng_isr_note_off_ch(o, (int)ch);
+            }
             else if (ty == 0xE0u)
                 eng_isr_mpe_bend((int)ch, (int)(d1 | d2 << 7));
             else if (ty == 0xD0u)
@@ -1159,11 +1303,15 @@ static void midi_in(void)                /* the audio interrupt, before the engi
                 eng_isr_sustain(d2 >= 64u);
             continue;
         }
-        if (ty == 0x90u && d2)
-            eng_isr_note_on((int)d1, (int)d2);
-        else if (ty == 0x80u || ty == 0x90u)
-            eng_isr_note_off((int)d1);
-        else if (ty == 0xE0u)
+        if (ty == 0x90u && d2) {         /* (0.15) through the scale */
+            int o = sc_on(0, (int)d1);
+            if (o >= 0)
+                eng_isr_note_on(o, (int)d2);
+        } else if (ty == 0x80u || ty == 0x90u) {
+            int o = sc_off(0, (int)d1);
+            if (o >= 0)
+                eng_isr_note_off(o);
+        } else if (ty == 0xE0u)
             eng_isr_bend((int)(d1 | d2 << 7));
         else if (ty == 0xB0u && d1 == 64u)
             eng_isr_sustain(d2 >= 64u);
@@ -1173,8 +1321,8 @@ static void midi_in(void)                /* the audio interrupt, before the engi
             eng_isr_slide((int)d2);
         else if (ty == 0xD0u)
             eng_isr_pressure((int)d1);
-        else if (ty == 0xA0u)
-            eng_isr_poly_pressure((int)d1, (int)d2);
+        else if (ty == 0xA0u && sc_out[0][d1] >= 0)
+            eng_isr_poly_pressure(sc_out[0][d1], (int)d2);
     }
 }
 
@@ -1195,6 +1343,7 @@ void app_init(void)
     int k;
     load_all();
     eng_init();
+    sc_reset();
     ui.touched = -1;
     ui.pop_p = -1;
     ui.lights_page = -1;
@@ -1253,10 +1402,16 @@ static void pad_press(int pad)           /* a module's pad (or button): its page
         }
     if (first < 0)
         return;
-    if (PAGES[ui.page].pad == pad)
-        set_page(first + (ui.page - first + 1) % count);
-    else
+    if (PAGES[ui.page].pad == pad) {     /* the module's next page (its pages need not be side by side: 0.15) */
+        for (i = 1; i <= NPAGE; i++)
+            if (PAGES[(ui.page + i) % NPAGE].pad == pad) {
+                set_page((ui.page + i) % NPAGE);
+                break;
+            }
+    } else {
         set_page(ui.pad_page[pad] >= 0 ? ui.pad_page[pad] : first);
+    }
+    (void)count;
 }
 
 /* a value turned by e steps; frac[] keeps the rest so a fine controller turns a short list slowly */
@@ -1296,7 +1451,7 @@ static void cell_turn(int k, int e, int from_midi)
         return;
     weft_p[p] = (int8_t)v;
     eng_defaults(p);
-    if ((p < P_VIS_MODE || p >= P_KEEP_END) && p != P_MIDI_KEYS && p != P_MIDI_CTL)   /* (not the sound: no star) */
+    if ((p < P_VIS_MODE || p >= P_KEEP_END) && p < P_MIDI_KEYS)   /* (not the sound: no star) */
         ui.edited = 1;
     ui.dirty = 1;
     ui.pop_p = p;
@@ -1328,9 +1483,10 @@ static void key_down(uint32_t k, int vel)
         ui.save_used = 1;
         return;
     }
-    note = clamp(53 + (int)k + 12 * ui.octave, 0, 127);
+    note = scale_map(clamp(53 + (int)k + 12 * ui.octave, 0, 127));   /* (0.15) through the scale */
     ui.key_note[k] = (int8_t)note;
-    eng_note_on(note, vel);
+    if (note >= 0)
+        eng_note_on(note, vel);
 }
 
 static void key_up(uint32_t k)
@@ -1727,8 +1883,11 @@ static void draw_header(void)
                 count++;
             }
         if (count > 1) {                 /* "2/4": which of the module's pages */
+            int pos = 0;
+            for (i = 0; i <= ui.page; i++)
+                pos += PAGES[i].pad == pg->pad;
             t[0] = 0;
-            int_text(ui.page - first + 1, t);
+            int_text(pos, t);
             text_cat(t, "/");
             int_text(count, t + text_len(t));
             cv_text(w + 6, 10, &FONT_XS, t, c);
@@ -2142,6 +2301,32 @@ static void pic_arp(uint16_t c)
     int_text(n, t);
     text_cat(t, n == 1 ? " NOTE HELD" : " NOTES HELD");
     cv_text(8, 66, &FONT_XS, t, C_GRAY);
+}
+
+/* (0.15) the scale: an octave of keys from C, the scale's lit, its root brighter; the mode and the scale's name */
+static void pic_scale(uint16_t c)
+{
+    static const int8_t BK[5] = {1, 3, 6, 8, 10}, BX[5] = {1, 2, 4, 5, 6};
+    uint32_t m = SCALES[(uint32_t)weft_p[P_SC_SCALE] % NSCALE].mask;
+    int root = weft_p[P_SC_ROOT], i, on = weft_p[P_SC_MODE] != SCM_OFF;
+    char t[32];
+    t[0] = 0;
+    text_cat(t, ROOT_NAME[(uint32_t)root % 12u]);
+    text_cat(t, " ");
+    text_cat(t, SCALES[(uint32_t)weft_p[P_SC_SCALE] % NSCALE].name);
+    cv_text(8, 4, &FONT_S, t, on ? C_WHITE : C_GRAY);
+    cv_text(232 - text_w(&FONT_XS, SCM_NAME[(uint32_t)weft_p[P_SC_MODE] % NSCM]), 6, &FONT_XS,
+            SCM_NAME[(uint32_t)weft_p[P_SC_MODE] % NSCM], on ? c : C_DIM);
+    for (i = 0; i < 7; i++) {            /* the white keys */
+        static const int8_t WN[7] = {0, 2, 4, 5, 7, 9, 11};
+        int pc = (WN[i] - root + 12) % 12, in = m >> pc & 1u;
+        cv_rect(8 + i * 32, 26, 30, 50, !in ? C_LINE : pc == 0 ? C_WHITE : c);
+    }
+    for (i = 0; i < 5; i++) {            /* the black keys */
+        int pc = (BK[i] - root + 12) % 12, in = m >> pc & 1u;
+        cv_rect(8 + BX[i] * 32 - 10, 26, 18, 30, C_BLACK);
+        cv_rect(8 + BX[i] * 32 - 8, 26, 14, 28, !in ? RGB(40, 40, 40) : pc == 0 ? C_WHITE : c);
+    }
 }
 
 /* the matrix: all eight slots, the page's two lit (source > destination, amount; "x VIA" when scaled) */
@@ -2595,6 +2780,7 @@ static void draw_picture(void)
     case PIC_ENV: pic_env(pg->inst, c); break;
     case PIC_LFO: pic_lfo(pg->inst, c); break;
     case PIC_ARP: pic_arp(c); break;
+    case PIC_SCALE: pic_scale(c); break;
     case PIC_FX: bars(pg->p, 4, c); break;
     case PIC_VOICE: pic_voice(c); break;
     case PIC_MTX: pic_matrix(pg->inst, c); break;
@@ -2831,6 +3017,8 @@ int app_expect(const char *what, int *got)
         *got = ui.row;
     else if (!strcmp(what, "voices"))
         *got = eng_voices();
+    else if (!strcmp(what, "lastnote"))  /* (0.15) the note the newest voice plays */
+        *got = weft_view.note;
     else if (!strcmp(what, "held"))
         *got = eng_held();
     else if (!strcmp(what, "preset"))
