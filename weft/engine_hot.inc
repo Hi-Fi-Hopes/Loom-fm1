@@ -30,31 +30,31 @@ static HOT_AT float HOT(misc_run)(misc_t *s, const misc_c *c, int t, float inc)
         case 0: {                            /* SAW: the first half of the cycle squeezed */
             float k2 = 0.5f - 0.49f * d;
             p = ph < k2 ? 0.5f * ph / k2 : 0.5f + 0.5f * (ph - k2) / (1.0f - k2);
-            out = fm_cosf(6.2831853f * p);
+            out = tsin_p(p + 0.25f);
             break;
         }
         case 1: {                            /* SQUARE: each half turns fast, then holds */
             float k2 = 1.0f - 0.95f * d, q = ph < 0.5f ? ph * 2.0f : ph * 2.0f - 1.0f;
             p = (ph < 0.5f ? 0.0f : 0.5f) + 0.5f * (q < k2 ? q / k2 : 1.0f);
-            out = fm_cosf(6.2831853f * p);
+            out = tsin_p(p + 0.25f);
             break;
         }
         case 2: {                            /* PULSE: one fast turn, then rest */
             float k2 = 1.0f - 0.95f * d;
             p = ph < k2 ? ph / k2 : 1.0f;
-            out = fm_cosf(6.2831853f * p);
+            out = tsin_p(p + 0.25f);
             break;
         }
         default:                             /* RESO SAW / TRI: a partial rising with POSITION, in a window */
             w = c->shape == 3 ? 1.0f - ph : 1.0f - fm_fabsf(2.0f * ph - 1.0f);
-            out = w * fm_cosf(6.2831853f * ph * (1.0f + d * 14.0f)) * 1.4f;
+            out = w * tsin_p(ph * (1.0f + d * 14.0f) + 0.25f) * 1.4f;
             break;
         }
         if (c->b > 0.0f)
             out = fold(out, c->b);
         if (c->sub > 0.0f) {
             s->ph[1] = wrap1(s->ph[1] + inc * 0.5f);
-            out += fm_sinf(6.2831853f * s->ph[1]) * c->sub;
+            out += tsin_p(s->ph[1]) * c->sub;
         }
         return out;
     }
@@ -63,32 +63,38 @@ static HOT_AT float HOT(misc_run)(misc_t *s, const misc_c *c, int t, float inc)
             float dt = inc * c->mul[k], sw;
             s->ph[k] = wrap1(s->ph[k] + dt);
             sw = c->a > 0.0f ? saw_bl(s->ph[k], dt) : 0.0f;
-            out += (fm_sinf(6.2831853f * s->ph[k]) * (1.0f - c->a) + sw * c->a) * c->amp[k];
+            out += (tsin_p(s->ph[k]) * (1.0f - c->a) + sw * c->a) * c->amp[k];
         }
         return out * 0.42f;
-    case ENG_EP: {
-        float idx, m;
+    case ENG_EP: {                           /* (0.15.5) the two decays by a step a sample (q[0], q[1]) instead of an
+                                          * exp2 each; one phase for both sines (they were always in step); the
+                                          * tine left out once it has died away under -80 dB */
+        float idx, m, ph;
         if (s->hit) {
             s->hit = 0;
-            s->t = 0.0f;
-            s->ph[0] = s->ph[1] = s->ph[2] = 0.0f;
+            s->ph[0] = s->ph[2] = 0.0f;
+            s->q[0] = s->q[1] = 1.0f;
         }
-        s->t += INV_SR;
-        s->ph[0] = wrap1(s->ph[0] + inc);
-        s->ph[1] = wrap1(s->ph[1] + inc);
-        idx = c->a * fm_exp2f(-s->t * c->b) + c->c;           /* the strike's brightness, fading, and what stays */
-        m = fm_sinf(6.2831853f * s->ph[1]);
-        out = fm_sinf(6.2831853f * s->ph[0] + idx * m);
-        if (c->sub > 0.0f && inc * 14.0f < 0.45f) {          /* the tine */
+        s->q[0] *= c->rc[0];
+        s->q[1] *= c->rc[1];
+        s->ph[0] = ph = wrap1(s->ph[0] + inc);
+        idx = c->a * s->q[0] + c->c;                          /* the strike's brightness, fading, and what stays */
+        if (idx > 1e-5f) {
+            m = tsin_p(ph);
+            out = tsin(ph + idx * (1.0f / 6.2831853f) * m);
+        } else {
+            out = tsin_p(ph);
+        }
+        if (c->sub > 0.0f && s->q[1] > 1e-4f && inc * 14.0f < 0.45f) {   /* the tine */
             s->ph[2] = wrap1(s->ph[2] + inc * 14.0f);
-            out += fm_sinf(6.2831853f * s->ph[2]) * c->sub * fm_exp2f(-s->t * 22.0f);
+            out += tsin_p(s->ph[2]) * c->sub * s->q[1];
         }
         return out * 0.8f;
     }
     case ENG_ADD: {
         s->ph[0] = wrap1(s->ph[0] + inc);
         if (c->det <= 0.0f) {                /* in tune: the harmonics by the sines' recurrence */
-            float th = 6.2831853f * s->ph[0], s1 = fm_sinf(th), c2 = 2.0f * fm_cosf(th), sp = 0.0f, sn = s1;
+            float s1 = tsin_p(s->ph[0]), c2 = 2.0f * tsin_p(s->ph[0] + 0.25f), sp = 0.0f, sn = s1;
             for (k = 0; k < 8; k++) {
                 out += sn * c->amp[k];
                 {
@@ -110,7 +116,7 @@ static HOT_AT float HOT(misc_run)(misc_t *s, const misc_c *c, int t, float inc)
     case ENG_VOX: {
         float src, dt = inc;
         s->ph[0] = wrap1(s->ph[0] + dt);
-        src = saw_bl(s->ph[0], dt) * (1.0f - c->c) + fm_sinf(6.2831853f * s->ph[0]) * c->c;   /* (SOFT) */
+        src = saw_bl(s->ph[0], dt) * (1.0f - c->c) + tsin_p(s->ph[0]) * c->c;   /* (SOFT) */
         s->nz += (noise() - s->nz) * 0.5f;
         src = src * (1.0f - c->b * 0.6f) + s->nz * c->b;
         for (k = 0; k < 3; k++) {            /* three formants in parallel (two-pole resonators) */
@@ -132,7 +138,7 @@ static HOT_AT float HOT(misc_run)(misc_t *s, const misc_c *c, int t, float inc)
         br = s->nz * (c->b * (1.0f + fl * 3.0f) + s->ph[7] * c->c);
         s->ph[7] *= 0.9993f;
         s->ph[0] = wrap1(s->ph[0] + inc * (1.0f + fl * 0.02f));
-        out = fm_sinf(6.2831853f * s->ph[0]) * c->a * (1.0f + fl * 2.0f);
+        out = tsin_p(s->ph[0]) * c->a * (1.0f + fl * 2.0f);
         for (k = 0; k < 3; k++) {            /* the pipe: three tuned resonances, the breath through them */
             float y = c->f[3 * k + 2] * br + c->f[3 * k] * s->ph[1 + 2 * k] - c->f[3 * k + 1] * s->ph[2 + 2 * k];
             s->ph[2 + 2 * k] = s->ph[1 + 2 * k];
@@ -173,6 +179,7 @@ static HOT_AT __attribute__((noinline)) void HOT(kit_block)(kit_t *s, float *o, 
     float bp, lp, hp, g = s->lvl * c->gain;
     int i, k;
     svf_t f1;
+    svf_c kfc;
     if (s->hit) {
         s->hit = 0;
         s->choke = 0;
@@ -186,6 +193,7 @@ static HOT_AT __attribute__((noinline)) void HOT(kit_block)(kit_t *s, float *o, 
     }
     f1.ic1 = s->ic1;
     f1.ic2 = s->ic2;
+    svf_coefs(&kfc, c->g, c->k);
     {
         float bm = s->choke ? c->bm * 0.995f : c->bm, nm = s->choke ? c->nm * 0.995f : c->nm;
         switch (d->type) {
@@ -200,11 +208,11 @@ static HOT_AT __attribute__((noinline)) void HOT(kit_block)(kit_t *s, float *o, 
                     float inc = fm_minf(f0 * (1.0f + pa * pe), 0.45f);
                     p0 += inc;
                     p0 -= p0 >= 1.0f ? 1.0f : 0.0f;
-                    y = fm_sinf(6.2831853f * p0);
+                    y = tsin_p(p0);
                     if (b2 > 0.0f) {
                         p1 += fm_minf(inc * rt, 0.45f);
                         p1 -= p1 >= 1.0f ? 1.0f : 0.0f;
-                        y += b2 * fm_sinf(6.2831853f * p1);
+                        y += b2 * tsin_p(p1);
                     }
                     y *= be;
                     be *= bm;
@@ -212,7 +220,7 @@ static HOT_AT __attribute__((noinline)) void HOT(kit_block)(kit_t *s, float *o, 
                 }
                 if (noisy) {
                     float n = noise();
-                    svf(&f1, c->g, c->k, n, &lp, &bp, &hp);
+                    svf_run(&f1, &kfc, n, &lp, &bp, &hp);
                     y += bp * ne * na + n * ce * cl;
                     ne *= nm;
                     ce *= c->cm;
@@ -242,7 +250,7 @@ static HOT_AT __attribute__((noinline)) void HOT(kit_block)(kit_t *s, float *o, 
                     s->ph[k] = p;
                     sq += p < 0.5f ? 1.0f : -1.0f;
                 }
-                svf(&f1, c->g, c->k, sq * sc * be + noise() * ne * na, &lp, &bp, &hp);
+                svf_run(&f1, &kfc, sq * sc * be + noise() * ne * na, &lp, &bp, &hp);
                 o[i] = (bell ? bp * 2.0f : hp) * g;
                 be *= bm;
                 ne *= nm;
@@ -257,7 +265,7 @@ static HOT_AT __attribute__((noinline)) void HOT(kit_block)(kit_t *s, float *o, 
             for (i = 0; i < m; i++) {
                 if (s->t < 3 * sp && s->t % sp == 0)
                     ce = 1.0f;
-                svf(&f1, c->g, c->k, noise(), &lp, &bp, &hp);
+                svf_run(&f1, &kfc, noise(), &lp, &bp, &hp);
                 o[i] = bp * c->namt * (ce * 1.3f + (s->t >= 2 * sp ? ne : 0.0f)) * 1.6f * g;
                 ce *= cm;
                 ne *= nm;
@@ -270,7 +278,7 @@ static HOT_AT __attribute__((noinline)) void HOT(kit_block)(kit_t *s, float *o, 
         default: {                       /* SHAKE */
             float ne = s->ne, ce = s->ce;
             for (i = 0; i < m; i++) {
-                svf(&f1, c->g, c->k, noise(), &lp, &bp, &hp);
+                svf_run(&f1, &kfc, noise(), &lp, &bp, &hp);
                 o[i] = bp * c->namt * ne * (1.0f - ce) * 1.6f * g;
                 ne *= nm;
                 ce *= c->cm;
@@ -302,8 +310,8 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
             lo_hold[0] = x;
             lo_hold[1] = y;
             if (c->lo_q > 0.0f) {
-                lo_hold[0] = (float)(int32_t)(x * c->lo_q) / c->lo_q;
-                lo_hold[1] = (float)(int32_t)(y * c->lo_q) / c->lo_q;
+                lo_hold[0] = (float)(int32_t)(x * c->lo_q) * c->lo_qi;
+                lo_hold[1] = (float)(int32_t)(y * c->lo_q) * c->lo_qi;
             }
         }
         x = lo_hold[0];
@@ -334,8 +342,9 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
             wl = (wl + w3) * 0.6f;
             wr = (wr + w3) * 0.6f;
         }
-        ch_buf[0][ch_w] = x + wl * c->ch_fb;
-        ch_buf[1][ch_w] = y + wr * c->ch_fb;
+        ch_buf[0][ch_w] = x + wl * c->ch_fb + 1e-18f;    /* (0.15.5) a floor far under hearing (-360 dB), so a
+                                                          * dying tail never reaches denormals (slow on some FPUs) */
+        ch_buf[1][ch_w] = y + wr * c->ch_fb + 1e-18f;
         ch_w = (ch_w + 1u) & (CH_N - 1u);
         if (c->ch_mode == CHM_FLANGE || c->ch_mode == CHM_VIBRATO) {
             x = x * c->ch_dry + wl * c->ch_mix;
@@ -352,8 +361,8 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
         y = frac_read(tp_buf[1], TP_N, tp_w, c->tp_d[1]);
         tp_w = (tp_w + 1u) & (TP_N - 1u);
         if (c->tp_sat > 0.0f) {          /* soft clip, a little darker the harder it is pushed */
-            x = fm_tanhf(x * c->tp_gain) / (1.0f + c->tp_sat * 1.5f);
-            y = fm_tanhf(y * c->tp_gain) / (1.0f + c->tp_sat * 1.5f);
+            x = fm_tanhf(x * c->tp_gain) * c->tp_div;
+            y = fm_tanhf(y * c->tp_gain) * c->tp_div;
             tp_sat_lp[0] += (x - tp_sat_lp[0]) * (1.0f - 0.6f * c->tp_sat);
             tp_sat_lp[1] += (y - tp_sat_lp[1]) * (1.0f - 0.6f * c->tp_sat);
             x = tp_sat_lp[0];
@@ -401,7 +410,7 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
             rv_hp += (in - rv_hp) * c->rv_hp;
             in -= rv_hp;
         }
-        in += sh_out * c->sh_amt;
+        in += sh_out * c->sh_amt + 1e-18f;   /* (0.15.5) the same floor, for the reverb's tail */
         for (i = 0; i < 4; i++) {
             float *b = ap_buf[i], v = b[ap_w[i]], u = in + v * 0.62f;
             b[ap_w[i]] = u;
@@ -481,8 +490,16 @@ static HOT_AT __attribute__((noinline)) void HOT(voice_block)(vb_t *b, voice_t *
     float kb[2][SUB];
     ladder_c lc;
     uint32_t i;
+    svf_c sa1, sb1, s2c;
     if (f1t == F1_LADDER)                /* (0.13.4) its coefficients once a block */
         ladder_coefs(&lc, g1, (2.0f - k1) * 2.0f);
+    else {
+        svf_coefs(&sa1, g1, k1);         /* (0.15.5) and the SVFs' */
+        if (f1t == F1_LP24)
+            svf_coefs(&sb1, g1, fm_maxf(k1, 1.0f));
+    }
+    if (f2t != F2_OFF)
+        svf_coefs(&s2c, g2, f2_k);
             if (t1 == ENG_KIT)               /* DRUM KIT: its sub-block at once */
                 HOT(kit_block)(&x->kt[0], kb[0], (int)m);
             if (t2 == ENG_KIT)
@@ -529,11 +546,11 @@ static HOT_AT __attribute__((noinline)) void HOT(voice_block)(vb_t *b, voice_t *
                     lp = bp = hp = 0.0f;
                     y = ladder(&x->f1a, &x->f1b, &lc, s);
                 } else {
-                svf(&x->f1a, g1, k1, s, &lp, &bp, &hp);
+                svf_run(&x->f1a, &sa1, s, &lp, &bp, &hp);
                 switch (f1t) {
                 case F1_LP24: {
                     float lp2, bp2, hp2;
-                    svf(&x->f1b, g1, fm_maxf(k1, 1.0f), lp, &lp2, &bp2, &hp2);
+                    svf_run(&x->f1b, &sb1, lp, &lp2, &bp2, &hp2);
                     y = lp2;
                     break;
                 }
@@ -545,7 +562,7 @@ static HOT_AT __attribute__((noinline)) void HOT(voice_block)(vb_t *b, voice_t *
                 }
                 if (f2t != F2_OFF) {
                     float in2 = route == ROUTE_PARALLEL ? s : y;
-                    svf(&x->f2, g2, f2_k, in2, &lp, &bp, &hp);
+                    svf_run(&x->f2, &s2c, in2, &lp, &bp, &hp);
                     y2 = f2t == F2_HP ? hp : f2t == F2_BP ? bp : lp;
                     y = route == ROUTE_PARALLEL ? (y + y2) * 0.6f : y2;
                 }
@@ -554,6 +571,37 @@ static HOT_AT __attribute__((noinline)) void HOT(voice_block)(vb_t *b, voice_t *
                 lr[2 * i] += (int32_t)(y * (1.0f - pan) * 8388607.0f);
                 lr[2 * i + 1] += (int32_t)(y * (1.0f + pan) * 8388607.0f);
             }
+    {                                    /* (0.15.5) the filters' and resonances' states, once a block: under -400 dB
+                                          * to 0, so no denormals */
+        int o, k;
+        x->f1a.ic1 = fm_flush(x->f1a.ic1);
+        x->f1a.ic2 = fm_flush(x->f1a.ic2);
+        x->f1b.ic1 = fm_flush(x->f1b.ic1);
+        x->f1b.ic2 = fm_flush(x->f1b.ic2);
+        x->f2.ic1 = fm_flush(x->f2.ic1);
+        x->f2.ic2 = fm_flush(x->f2.ic2);
+        x->ncol = fm_flush(x->ncol);
+        for (o = 0; o < 2; o++) {
+            int t = o ? t2 : t1;
+            if (t == ENG_EP) {
+                x->ms[o].q[0] = fm_flush(x->ms[o].q[0]);
+                x->ms[o].q[1] = fm_flush(x->ms[o].q[1]);
+            } else if (t == ENG_VOX || t == ENG_WIND) {
+                for (k = 1; k < 8; k++)
+                    x->ms[o].ph[k] = fm_flush(x->ms[o].ph[k]);
+                x->ms[o].nz = fm_flush(x->ms[o].nz);
+            } else if (t == ENG_RESO) {
+                for (k = 0; k < NRES; k++) {
+                    x->rs[o].y1[k] = fm_flush(x->rs[o].y1[k]);
+                    x->rs[o].y2[k] = fm_flush(x->rs[o].y2[k]);
+                }
+                x->rs[o].ex = fm_flush(x->rs[o].ex);
+            } else if (t == ENG_PLUCK) {
+                x->pl[o].lp = fm_flush(x->pl[o].lp);
+                x->pl[o].ex_lp = fm_flush(x->pl[o].ex_lp);
+            }
+        }
+    }
 }
 
 /* the effects and the master's soft clip, a sample at a time */
@@ -586,5 +634,17 @@ static HOT_AT __attribute__((noinline)) void HOT(fx_block)(const fxc_t *c, int32
         }
         lr[2 * i] = (int32_t)(l * gain);
         lr[2 * i + 1] = (int32_t)(r * gain);
+    }
+    {                                    /* (0.15.5) the one-pole states that die away, once a block: a value under
+                                          * -400 dB to 0 (never heard), so the processor never works on denormals */
+        float *f[] = {&dc_l, &dc_r, &lim_env, &rv_hp, &dl_lp[0], &dl_lp[1], &tp_sat_lp[0], &tp_sat_lp[1],
+                      &eq_lo[0], &eq_lo[1], &eq_hi[0], &eq_hi[1], &eq_b[0], &eq_b[1], &eq_l[0], &eq_l[1], &ph_fbk[0], &ph_fbk[1]};
+        uint32_t k;
+        for (k = 0; k < sizeof f / sizeof f[0]; k++)
+            *f[k] = fm_flush(*f[k]);
+        for (k = 0; k < 6; k++) {
+            ph_z[0][k] = fm_flush(ph_z[0][k]);
+            ph_z[1][k] = fm_flush(ph_z[1][k]);
+        }
     }
 }

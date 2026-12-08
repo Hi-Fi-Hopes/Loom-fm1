@@ -301,3 +301,11 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
 - 0.15.4: 0.15.3 still crackled. The note limit timed only Chapmania's own render; the meter (and the overload)
   is the whole audio interrupt, with the platform's work and interrupts that cut in. The limit now takes the larger
   of the two. The VOICE page also shows LATE n: audio blocks that came too late since the start (the crackles).
+- 0.15.5: the newer engines (E-PIANO, ADDITIVE, FORMANT, CHORD, PHASE, WIND, FM, the drum kit) worked out every
+  sine sample by sample with a polynomial, a long chain of steps each waiting on the last, which is slow on the FM-1.
+  They now read a 2048-point sine table (8 KB of RAM) between two points, as accurate as before (host renders differ
+  by at most 1 in 32768). E-PIANO's two decays are a step a sample instead of an exp2 each, its two sines (always in
+  step) share one phase, and its tine stops once it has died away under -80 dB. ADDITIVE works its STRETCH ratios out
+  only when STRETCH moves. The filters' divide is done once a block instead of every sample; the tape saturation
+  and lo-fi multiply instead of divide. Dying tails no longer reach denormal numbers (slow on some processors): the
+  reverb and chorus carry a floor at -360 dB and the filter and resonator states are flushed once a block.

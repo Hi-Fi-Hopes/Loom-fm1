@@ -164,11 +164,42 @@ static inline float reso_out(reso_t *s, const reso_c *c, float excite)   /* a st
     return reso_run(s, c, x) * 0.5f;
 }
 
+/* (0.15.5) a sine by table: 2048 points a turn, read between two (error under 1.2e-6, as small as fm_sinf's own).
+ * On the FM-1 a sine worked out sample by sample (a range reduction and a 13th-degree polynomial, each step waiting
+ * on the last) cost the newer engines most of their time; a table read is a few steps. The argument is in turns. */
+#define TS_N 2048
+static float ts_tab[TS_N + 1];
+static inline float tsin(float t)        /* any t (negative too) */
+{
+    float x = t * (float)TS_N, f;
+    int32_t i = (int32_t)x;
+    if ((float)i > x)
+        i--;
+    f = x - (float)i;
+    i &= TS_N - 1;
+    return ts_tab[i] + (ts_tab[i + 1] - ts_tab[i]) * f;
+}
+static inline float tsin_p(float t)      /* t >= 0 */
+{
+    float x = t * (float)TS_N, f;
+    int32_t i = (int32_t)x;
+    f = x - (float)i;
+    i &= TS_N - 1;
+    return ts_tab[i] + (ts_tab[i + 1] - ts_tab[i]) * f;
+}
+static void ts_init(void)
+{
+    int i;
+    for (i = 0; i < TS_N; i++)
+        ts_tab[i] = fm_sinf(6.28318530717959f * (float)i / (float)TS_N);
+    ts_tab[TS_N] = ts_tab[0];
+}
+
 static inline float fm_op(fmop_t *m, float ph, float inc, float ratio, float fb, float index)
 {
     m->ph = wrap1(m->ph + inc * ratio);
-    m->out = fm_sinf(6.2831853f * m->ph + fb * 3.0f * m->out);
-    return fm_sinf(6.2831853f * ph + index * m->out);
+    m->out = tsin(m->ph + fb * (3.0f / 6.2831853f) * m->out);
+    return tsin(ph + index * (1.0f / 6.2831853f) * m->out);
 }
 
 static inline int mip_for(float hz)      /* the richest band limit whose top harmonic stays under ~20 kHz */
@@ -311,6 +342,9 @@ const char *eng_chip_arp_name(int v)
 static inline float saw_bl(float ph, float dt) { return 1.0f - 2.0f * ph + blep(ph, dt); }
 static void misc_coefs(misc_c *c, misc_t *s, int t, float pos, const float *ep, float hz)
 {
+    if (t != ENG_ADD)                    /* (0.15.5: another engine's phases in ph[1..7]: ADDITIVE works its ratios out
+                                          * afresh if it comes back) */
+        s->t = -1.0f;
     switch (t) {
     case ENG_SAW:
         s->aux = wrap1(s->aux + SUB_DT * 0.13f);
@@ -354,6 +388,8 @@ static void misc_coefs(misc_c *c, misc_t *s, int t, float pos, const float *ep, 
         c->b = 0.4f + (1.0f - ep[2]) * 6.0f;
         c->c = pos * 0.35f;
         c->sub = ep[0] * 0.5f;
+        c->rc[0] = fm_exp2f(-c->b * INV_SR);   /* (0.15.5) the strike's and the tine's decay, a sample's step */
+        c->rc[1] = fm_exp2f(-22.0f * INV_SR);
         break;
     case ENG_ADD: {
         int k;
@@ -365,10 +401,17 @@ static void misc_coefs(misc_c *c, misc_t *s, int t, float pos, const float *ep, 
             float r = fm_exp2f(-1.5f / bright), ak = 1.0f, inc = hz * INV_SR;
             for (k = 0; k < 8; k++) {
                 float h = (float)(k + 1), a = ak, odd = (k & 1) ? 0.0f : 1.0f;
-                float sh = ep[2] > 0.0f ? 1.0f - ep[2] * 0.5f * (1.0f + fm_sinf(6.2831853f * wrap1(s->aux * (1.0f + 0.37f * h) + 0.13f * h)))
+                float sh = ep[2] > 0.0f ? 1.0f - ep[2] * 0.5f * (1.0f + tsin_p(s->aux * (1.0f + 0.37f * h) + 0.13f * h))
                                         : 1.0f;
                 ak *= r;
-                c->mul[k] = c->det > 0.0f ? h * fm_exp2f(LOG2H[k] * c->det) : h;
+                if (k && c->det > 0.0f) {        /* (0.15.5) the stretch's ratios (ph[1..7]; ADD's phase is ph[0]),
+                                                  * worked out again only when STRETCH moves (t: the STRETCH they are for) */
+                    if (c->det != s->t)
+                        s->ph[k] = h * fm_exp2f(LOG2H[k] * c->det);
+                    c->mul[k] = s->ph[k];
+                } else {
+                    c->mul[k] = h;
+                }
                 a *= ep[0] < 0.5f ? (odd + (1.0f - odd) * ep[0] * 2.0f) : ((1.0f - odd) + odd * (2.0f - ep[0] * 2.0f));
                 a *= k ? sh : 1.0f;
                 if (c->mul[k] * inc > 0.45f)     /* (above the top: silent) */
@@ -376,10 +419,10 @@ static void misc_coefs(misc_c *c, misc_t *s, int t, float pos, const float *ep, 
                 c->amp[k] = a;
                 tot += a;
                 if (c->det > 0.0f) {             /* the pair's turn a sample, and its length kept at 1 */
-                    float w = 6.2831853f * fm_minf(inc * c->mul[k], 0.45f), x = s->q[2 * k], y = s->q[2 * k + 1];
+                    float w = fm_minf(inc * c->mul[k], 0.45f), x = s->q[2 * k], y = s->q[2 * k + 1];
                     float n2 = x * x + y * y;
-                    c->rc[k] = fm_cosf(w);
-                    c->rs[k] = fm_sinf(w);
+                    c->rc[k] = tsin_p(w + 0.25f);
+                    c->rs[k] = tsin_p(w);
                     if (n2 < 0.25f) {
                         s->q[2 * k] = 1.0f;
                         s->q[2 * k + 1] = 0.0f;
@@ -391,6 +434,7 @@ static void misc_coefs(misc_c *c, misc_t *s, int t, float pos, const float *ep, 
                 }
             }
         }
+        s->t = c->det;
         c->norm = 1.0f / fm_maxf(tot * 0.7f, 1.0f);
         break;
     }
@@ -459,6 +503,8 @@ void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o)
                     st.ph[k] = 0.0f;
                 for (k = 0; k < 16; k++)
                     st.q[k] = 0.0f;
+                if (t == ENG_EP)             /* (the strike, as at a note's start) */
+                    st.q[0] = st.q[1] = 1.0f;
                 st.aux = st.nz = 0.0f;
             }
             for (k = 0; k < 3; k++)
@@ -500,6 +546,24 @@ static inline void svf(svf_t *f, float g, float k, float x, float *lp, float *bp
     *lp = v2;
     *bp = v1;
     *hp = x - k * v1 - v2;
+}
+typedef struct { float a1, a2, a3, k; } svf_c;   /* (0.15.5) svf's coefficients, once a block: the divide in it was
+                                                * done every sample */
+static inline void svf_coefs(svf_c *c, float g, float k)
+{
+    c->a1 = 1.0f / (1.0f + g * (g + k));
+    c->a2 = g * c->a1;
+    c->a3 = g * c->a2;
+    c->k = k;
+}
+static inline void svf_run(svf_t *f, const svf_c *c, float x, float *lp, float *bp, float *hp)
+{
+    float v3 = x - f->ic2, v1 = c->a1 * f->ic1 + c->a2 * v3, v2 = f->ic2 + c->a2 * f->ic1 + c->a3 * v3;
+    f->ic1 = 2.0f * v1 - f->ic1;
+    f->ic2 = 2.0f * v2 - f->ic2;
+    *lp = v2;
+    *bp = v1;
+    *hp = x - c->k * v1 - v2;
 }
 /* a four-pole transistor-style ladder (zero-delay feedback, solved each sample; the drive before it
  * rounds it off): states in the voice's two SVFs, which LADDER leaves free. k 0..~4: 4 sings */
@@ -788,6 +852,7 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
         v->rs[0].strike = v->rs[1].strike = 1;
         v->ms[0].hit = v->ms[1].hit = 1;   /* (E-PIANO's strike: its time from 0, its velocity kept) */
         v->ms[0].nz = v->ms[1].nz = vel;
+        v->ms[0].t = v->ms[1].t = -1.0f;   /* (ADDITIVE's stretch ratios: work them out afresh) */
         weft_view.since = 0.0f;
         weft_view.vel = vel;
         weft_view.note = (uint8_t)note;
@@ -1448,7 +1513,7 @@ static inline int16_t to16(float x) { return (int16_t)(fm_clampf(x, -1.99f, 1.99
 typedef struct {
     float ch_mix, ch_d0, ch_d1, ch_d2, ch_fb, ch_dry, dl_mix, dl_fb, dl_damp, rv_mix, rv_g[RV_LINES], rv_damp, rv_in,
         rv_mod;
-    float ph_mix, ph_a, ph_fb, tp_d[2], tp_sat, tp_gain, lo_q, lo_step, sh_amt, rv_pre, rv_hp, eq_gl, eq_gm, eq_gh,
+    float ph_mix, ph_a, ph_fb, tp_d[2], tp_sat, tp_gain, tp_div, lo_q, lo_qi, lo_step, sh_amt, rv_pre, rv_hp, eq_gl, eq_gm, eq_gh,
         eq_f, width;
     uint32_t dl_len;
     uint8_t ch_mode, dl_mode, tape, lofi, eq;
@@ -1530,10 +1595,12 @@ static void fx_coefs(fxc_t *c)
         c->tp_d[1] = 200.0f + wow * fm_sinf(6.2831853f * tp_ph[0] + 0.4f) + fl * fm_sinf(6.2831853f * tp_ph[1] + 1.1f);
         c->tp_sat = u7(weft_p[P_TP_SAT]);
         c->tp_gain = 1.0f + 5.0f * c->tp_sat;
+        c->tp_div = 1.0f / (1.0f + c->tp_sat * 1.5f);   /* (0.15.5: a multiply a sample, not a divide) */
     }
     /* lo-fi: bits 16 down to 3, the sample rate down to 1/24 */
     c->lofi = weft_p[P_LO_BITS] || weft_p[P_LO_RATE];
     c->lo_q = weft_p[P_LO_BITS] ? fm_exp2f(15.0f - 12.0f * u7(weft_p[P_LO_BITS])) : 0.0f;
+    c->lo_qi = c->lo_q > 0.0f ? 1.0f / c->lo_q : 0.0f;
     c->lo_step = 1.0f / (1.0f + 23.0f * u7(weft_p[P_LO_RATE]) * u7(weft_p[P_LO_RATE]));
     /* EQ: shelves at 250 Hz and 4 kHz, a bell in between */
     c->eq = weft_p[P_EQ_LOW] || weft_p[P_EQ_MID] || weft_p[P_EQ_HIGH];
@@ -1553,6 +1620,7 @@ static float dc_l, dc_r;
 void eng_init(void)
 {
     int i, e;
+    ts_init();
     for (i = 0; i < NVOICE; i++) {
         vc[i].note = -1;
         for (e = 0; e < NENV; e++)
