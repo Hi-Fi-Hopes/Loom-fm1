@@ -28,12 +28,12 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.13.4"
+#define WEFT_VERSION "0.14"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
        K_AMODE, K_ADIV, K_DTIME, K_TEMPO, K_OCT, K_SEMI, K_CENT, K_PCT, K_PHASE, K_VOICES,
-       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS, K_MTSRC, K_VIS, K_HUE, K_RATIO, K_DRUM, K_DLVL };
+       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS, K_MTSRC, K_VIS, K_HUE, K_RATIO, K_DRUM, K_DLVL, K_MIDICH };
 typedef struct {
     const char *name;
     int8_t lo, hi, def;
@@ -106,6 +106,7 @@ static const pinfo_t PI[NPARAM] = {
     {"DECAY", 0, 127, 70, K_NUM}, {"PICK", 0, 127, 30, K_NUM}, {"TONE", 0, 127, 80, K_NUM},
     {"DRUM", 0, 23, 0, K_DRUM}, {"DR TUNE", -12, 12, 0, K_SEMI}, {"DR LEVEL", 0, 9, 7, K_DLVL},
     {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM}, {"DK", -125, 124, 2, K_NUM},
+    {"KEYS CH", 0, 16, 0, K_MIDICH}, {"CTRL CH", 1, 16, 15, K_NUM},
 };
 _Static_assert(sizeof PI / sizeof PI[0] == NPARAM, "a PI entry for every parameter");
 
@@ -207,6 +208,7 @@ static const page_t PAGES[] = {
                                             PX_NONE}},
     {"MPE", 13, FAM_SHAPE, PIC_VOICE, 2, {P_MPE_ON, P_MPE_CHANS, P_MPE_RANGE, PX_CODE, P_PRESS_DST, P_PRESS_AMT,
                                           P_SLIDE_DST, P_SLIDE_AMT}},
+    {"MIDI", 13, FAM_SHAPE, PIC_VOICE, 3, {P_MIDI_KEYS, P_MIDI_CTL, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE}},
 };
 #define NPAGE ((int)(sizeof PAGES / sizeof PAGES[0]))
 #define NPAD 16
@@ -221,7 +223,7 @@ static const char *const SUB_TITLE[] = {"OSCILLATOR 1", "OSC 1: ITS ENGINE", "OS
                                         "MATRIX SLOTS 3 AND 4", "MATRIX SLOTS 5 AND 6", "MATRIX SLOTS 7 AND 8",
                                         "MACROS: MATRIX SOURCES", "CHORUS / PHASER",
                                         "DELAY / TAPE", "REVERB / SHIMMER", "LO-FI / EQ / WIDTH",
-                                        "VOICE", "VISUALS", "MPE: PER-NOTE CONTROL"};
+                                        "VOICE", "VISUALS", "MPE: PER-NOTE CONTROL", "MIDI CHANNELS"};
 _Static_assert(sizeof SUB_TITLE / sizeof SUB_TITLE[0] == sizeof PAGES / sizeof PAGES[0], "a subtitle a page");
 
 /* an engine page's knobs follow its oscillator's engine: FM's RATIO, FEEDBACK and SCAN, or the other engines'
@@ -364,6 +366,7 @@ static void param_text(int p, int v, char *b, int short_dest)
     case K_DEST: text_cat(b, (short_dest ? D_SHORT : D_NAME)[(uint32_t)v % ND]); break;
     case K_LSHAPE: text_cat(b, LS_NAME[(uint32_t)v % NLS]); break;
     case K_ONOFF: text_cat(b, v ? "ON" : "OFF"); break;
+    case K_MIDICH: if (v) int_text(v, b + text_len(b)); else text_cat(b, "OMNI"); break;
     case K_KEY: text_cat(b, v ? "KEY" : "FREE"); break;
     case K_VMODE: text_cat(b, VM_NAME[(uint32_t)v % NVM]); break;
     case K_AMODE: text_cat(b, AM_NAME[(uint32_t)v % NAM]); break;
@@ -972,8 +975,8 @@ static void preset_recall(int i)
 {
     int k;
     char t[20], b[20];
-    int8_t vis[P_KEEP_END - P_VIS_MODE];
-    for (k = 0; k < P_KEEP_END - P_VIS_MODE; k++)   /* (the visuals and the MPE set-up stay as they are) */
+    int8_t vis[P_KEEP_END - P_VIS_MODE], mch[2] = {weft_p[P_MIDI_KEYS], weft_p[P_MIDI_CTL]};
+    for (k = 0; k < P_KEEP_END - P_VIS_MODE; k++)   /* (the visuals, the MPE set-up and the MIDI channels stay) */
         vis[k] = weft_p[P_VIS_MODE + k];
     ui.preset = (i % NPRESET + NPRESET) % NPRESET;
     if (ui.preset < WEFT_BASE) {         /* Loom's: INIT with the values it names */
@@ -995,6 +998,8 @@ static void preset_recall(int i)
     }
     for (k = 0; k < P_KEEP_END - P_VIS_MODE; k++)
         weft_p[P_VIS_MODE + k] = vis[k];
+    weft_p[P_MIDI_KEYS] = mch[0];
+    weft_p[P_MIDI_CTL] = mch[1];
     dk_view();
     ui.edited = 0;
     ui.dirty = 1;
@@ -1045,7 +1050,10 @@ static void preset_store(int w)          /* SAVE + white key w: the sound into U
 }
 
 /* ------------------------------------------------------------ MIDI --- */
-#define MIDI_CTL_CH 14u                  /* channel 15: the controller's pads and encoders */
+#define MIDI_CTL_CH ((uint32_t)weft_p[P_MIDI_CTL] - 1u)   /* the controller's pads and encoders (CONTROL CH, 15) */
+#define MIDI_KEYS_CH ((uint32_t)weft_p[P_MIDI_KEYS])         /* the keys' channel, 1-16; 0 OMNI */
+static volatile uint32_t mi_ctl_at;      /* (0.14) when this unit's controller last spoke: after a pause, redraw its pads and screen */
+static volatile uint8_t mi_ctl_fresh;
 #define MI_PAD_NOTE 36u
 #define MI_ENC_CC 21u
 #define MI_ENC2_CC 52u                   /* encoder bank 2: the FM-1's own knobs and a few more */
@@ -1106,7 +1114,16 @@ static void midi_in(void)                /* the audio interrupt, before the engi
         }
         if (st >= 0xF0u || !(st & 0x80u))
             continue;
+        if ((st & 0x0Fu) != MIDI_CTL_CH && MIDI_KEYS_CH && (st & 0x0Fu) != MIDI_KEYS_CH - 1u
+            && !(weft_p[P_MPE_ON] && (st & 0x0Fu) <= (uint32_t)weft_p[P_MPE_CHANS]))
+            continue;                    /* (0.14) another channel's: for the other FM-1 */
         mi_last = 1u << 24 | st << 16 | d1 << 8 | d2;
+        if ((st & 0x0Fu) == MIDI_CTL_CH) {
+            uint32_t now = plat_ms();
+            if (now - mi_ctl_at > 1500u)
+                mi_ctl_fresh = 1;
+            mi_ctl_at = now;
+        }
         if (ty == 0xC0u) {
             mi_pc = (int32_t)d1;
             mi_pc_n++;
@@ -1163,6 +1180,9 @@ static void midi_in(void)                /* the audio interrupt, before the engi
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
+#ifndef PLAT_HOST
+    eng_t0 = plat_ticks24();
+#endif
     midi_in();
     eng_render(lr, n, (float)master_q12 / 4096.0f * 8300000.0f);
 }
@@ -1276,7 +1296,7 @@ static void cell_turn(int k, int e, int from_midi)
         return;
     weft_p[p] = (int8_t)v;
     eng_defaults(p);
-    if (p < P_VIS_MODE || p >= P_KEEP_END)   /* (the visuals and MPE set-up are not the sound: no star) */
+    if ((p < P_VIS_MODE || p >= P_KEEP_END) && p != P_MIDI_KEYS && p != P_MIDI_CTL)   /* (not the sound: no star) */
         ui.edited = 1;
     ui.dirty = 1;
     ui.pop_p = p;
@@ -1471,8 +1491,11 @@ static void lk_screen(void)
     int k;
     if (!plat_midi_out_room(TO_USB))
         return;
-    if (link != lk_link) {               /* a new connection: everything again */
+    if (link != lk_link || mi_ctl_fresh) {   /* a new connection, or (0.14) this unit's controller back after a pause
+                                              * (the other FM-1 may have drawn on it): everything again */
         lk_link = link;
+        mi_ctl_fresh = 0;
+        ui.lights_page = -1;
         lk_conf = 0;
         for (k = 0; k < 10; k++)
             lk_sent[k][0][0] = lk_sent[k][1][0] = (char)0xFF;

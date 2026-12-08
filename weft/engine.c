@@ -732,7 +732,8 @@ static int nvoice_live = 6;
  * with some the share of a voice; a new note may take a free voice only while the fixed part and one voice more
  * stay under LD_BUDGET of the time a block has, else it takes the place of the oldest note (a released one first).
  * The host renders with every voice (its tests are the same each run). */
-#define LD_BUDGET 0.68f
+#define LD_BUDGET 0.60f                  /* (0.14: 0.68 left MPE playing in the 80s) */
+uint32_t eng_t0;                         /* (0.14) when the audio interrupt began (app_render): the MIDI read counted too */
 static float ld_idle = 0.25f, ld_voice = 0.10f;
 static int ld_cap = NVOICE;
 
@@ -1662,7 +1663,7 @@ int eng_code_ram = 1;                   /* (0.13.3) 1: the per-sample loops from
 void eng_render(int32_t *lr, uint32_t n, float gain)
 {
 #ifndef PLAT_HOST
-    uint32_t ld_t0 = plat_ticks24();
+    uint32_t ld_t0 = eng_t0 ? eng_t0 : plat_ticks24();
 #endif
     uint32_t i, j;
     int v, e;

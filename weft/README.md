@@ -265,3 +265,15 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
 - Speed-ups with the same sound: SUPERSAW's steps and gains worked out once a block (about a quarter cheaper a note),
   the ladder filter's coefficients once a block, the reverb's delay reads without a divide. Renders are identical
   except the ladder filter (at most one step of 16-bit in the test).
+
+## MIDI channels, two FM-1s (0.14)
+
+- MIDI page (VOICE pad four times): KEYS CH, OMNI (the default) or 1-16, and CTRL CH, the Launchkey's pads and
+  encoders (15 by default). Kept across presets and saved. With KEYS CH set, notes, program changes and the rest on
+  other channels are left for the other FM-1 (MPE member channels still play when MPE is on).
+- Two FM-1s on one USB host: give each its own KEYS CH and CTRL CH (for example keys 1 and 2, control 15 and 16).
+  Launchkey custom modes for control channel 16: FM2-Modules-ch16.syx and FM2-Encoders-ch16.syx (the channel-15
+  files with the channel changed). When a unit's control channel speaks after a pause, it redraws the Launchkey's
+  pad lights and screen (the other unit may have drawn on them).
+- The note limit (0.13.4) now counts the time spent reading MIDI (an MPE controller sends a stream of pressure and
+  slide) and keeps more headroom (60% instead of 68%).

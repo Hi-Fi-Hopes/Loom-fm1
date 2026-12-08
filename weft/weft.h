@@ -72,7 +72,9 @@ enum {
     /* (0.13) DRUM KIT's own drums: the one being edited, its tuning and level (a view of P_DK + it), and each drum's
      * tuning and level packed in one value: (v + 125) = (semitones + 12) * 10 + level step (0 off .. 7 as made .. 9) */
     P_DK_SEL, P_DK_TUNE, P_DK_LVL, P_DK, P_DK_END = P_DK + 24,
-    NPARAM = P_DK_END
+    /* (0.14) MIDI channels, kept across presets like the visuals: the keys' (0 OMNI, 1-16) and the controller's */
+    P_MIDI_KEYS = P_DK_END, P_MIDI_CTL,
+    NPARAM
 };
 /* an envelope's and an LFO's own parameters, from its base */
 enum { E_DLY, E_ATK, E_HOLD, E_DEC, E_SUS, E_REL, E_DEST, E_AMT };
@@ -113,6 +115,7 @@ enum {
 };
 
 extern int8_t weft_p[NPARAM];            /* the sound, as the UI sets it */
+extern uint32_t eng_t0;                 /* (0.14) the audio interrupt's start, for the note limit's timing */
 extern int eng_code_ram;               /* (0.13.3) the per-sample loops from RAM (1) or the flash (0): VOICE CODE */
 
 /* what the engine shows the screen */
