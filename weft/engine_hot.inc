@@ -565,8 +565,20 @@ static HOT_AT __attribute__((noinline)) void HOT(fx_block)(const fxc_t *c, int32
         HOT(fx_sample)(c, &l, &r);
         dc_l += (l - dc_l) * 0.0005f;
         dc_r += (r - dc_r) * 0.0005f;
-        l = fm_tanhf((l - dc_l) * 1.1f);
-        r = fm_tanhf((r - dc_r) * 1.1f);
+        l = (l - dc_l) * 1.1f;
+        r = (r - dc_r) * 1.1f;
+        {                                /* (0.15.2) a limiter before the soft clip: a chord turns down smoothly
+                                          * instead of distorting; single notes pass as they were */
+            float a = fm_fabsf(l) > fm_fabsf(r) ? fm_fabsf(l) : fm_fabsf(r);
+            lim_env = a > lim_env ? a : lim_env + (a - lim_env) * LIM_REL;
+            if (lim_env > LIM_T) {
+                float g = LIM_T / lim_env;
+                l *= g;
+                r *= g;
+            }
+        }
+        l = fm_tanhf(l);
+        r = fm_tanhf(r);
         {
             uint32_t w = weft_scope_w;
             weft_scope[w & (SCOPE_N - 1u)] = (int16_t)((l + r) * 16383.0f);

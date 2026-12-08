@@ -1648,6 +1648,9 @@ typedef struct {        /* (0.13.2) a voice's sub-block, for voice_block */
 
 
 
+#define LIM_T 0.65f                      /* (0.15.2) the master limiter: where it begins (tanh(0.65) is 1.5 dB under) */
+#define LIM_REL 0.00012f                 /* (its release: about 190 ms) */
+static float lim_env;
 int eng_code_ram = 1;                   /* (0.13.3) 1: the per-sample loops from RAM, 0: from the flash (VOICE CODE) */
 #define HOT(n) n##_r
 #define HOT_AT PLAT_RAM_CODE

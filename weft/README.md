@@ -292,3 +292,6 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
   KEY MODE (on Dan's FM-1: keys on channel 2 only, the Launchkey's channel 15 ignored). Saves now keep their count
   (WFS2); from an older save only the values 0.13 had are read, so the channels come up OMNI and 15, the scale OFF.
   The MIDI and scale settings are kept with the sound when SAVE is tapped.
+- 0.15.2: many presets went past the master's soft clip with two to four notes (peaks 1-3.6 before it), which
+  distorted chords. A limiter now sits before the soft clip: it turns the whole sound down smoothly when it passes
+  0.65 (instant attack, about 190 ms release), so a single note sounds as before and chords no longer distort.
