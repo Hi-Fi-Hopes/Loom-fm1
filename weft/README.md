@@ -314,3 +314,7 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
   given up for one core until power-off, never a restart). The voices' sums are integers, so the result is the same
   as one core's. The note limit counts the voices a core carries. The VOICE page shows 2 CORES or 1 CORE beside the
   version. The sine table moved to the pool (RAM .bss was nearly full).
+- 0.15.7: TINE PIANO, DUSTY RHODES, HOLLOW SHIMMER and HAZE CHOIR rebuilt on wavetables (Dan asked: they were the
+  heaviest). The e-pianos on TINE and WARM with envelope 3 on the position and envelope 2 on the filter for the
+  strike; HOLLOW SHIMMER on HALO and CHIME an octave up, drifting; HAZE CHOIR on CHOIR and VOCAL with the vowel
+  drifting. Effects unchanged. On the host a voice of each now costs about what a drone's does.

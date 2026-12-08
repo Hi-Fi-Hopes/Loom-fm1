@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.15.6"
+#define WEFT_VERSION "0.15.7"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -703,17 +703,29 @@ static const factory_t FACTORY[NFACTORY] = {
                       END}},
     {"MINOR NINES PAD", {ENG1(ENG_CHORD, 20, 100, 50, 85), P_MX_O2, 0, SLOW(90, 110), P_CH_MIX, 70, P_RV_MIX, 95,
                          P_RV_SIZE, 120, P_V_DRIFT, 30, END}},
-    {"TINE PIANO", {ENG1(ENG_EP, 60, 60, 60, 45), ENG2(ENG_EP, 0, 30, 50, 25), P_O2_FINE, 7, P_MX_O2, 60,
+    /* (0.15.6, Dan asked) TINE PIANO and DUSTY RHODES rebuilt on the TINE and WARM wavetables (the E-PIANO engine
+     * cost several times a wavetable voice on the FM-1): the strike's brightness from envelope 3 on the table's
+     * position and envelope 2 on the filter, as the e-piano's own fading bark */
+    {"TINE PIANO", {P_O1_TABLE, 9, P_O1_POS, 55, P_O2_TABLE, 14, P_O2_POS, 30, P_O2_FINE, 7, P_MX_O2, 45,
+                    P_E3 + E_ATK, 0, P_E3 + E_DEC, 55, P_E3 + E_SUS, 0, P_E3 + E_DEST, D_O1_POS, P_E3 + E_AMT, 25,
+                    P_F1_CUT, 70, P_F1_ENV, 20, P_F1_VEL, 40, P_E2 + E_ATK, 0, P_E2 + E_DEC, 65, P_E2 + E_SUS, 30,
                     KEYS(100, 30, 70), P_CH_MIX, 60, P_CH_RATE, 25, P_RV_MIX, 45, END}},
-    {"DUSTY RHODES", {ENG1(ENG_EP, 30, 80, 40, 30), P_MX_O2, 0, KEYS(100, 25, 60), P_LO_BITS, 30, P_LO_RATE, 20,
+    {"DUSTY RHODES", {P_O1_TABLE, 9, P_O1_POS, 35, P_O2_TABLE, 14, P_O2_POS, 15, P_O2_FINE, -5, P_MX_O2, 50,
+                      P_E3 + E_ATK, 0, P_E3 + E_DEC, 50, P_E3 + E_SUS, 0, P_E3 + E_DEST, D_O1_POS, P_E3 + E_AMT, 20,
+                      P_F1_CUT, 60, P_F1_ENV, 18, P_F1_VEL, 50, P_E2 + E_ATK, 0, P_E2 + E_DEC, 60, P_E2 + E_SUS, 25,
+                      KEYS(100, 25, 60), P_LO_BITS, 30, P_LO_RATE, 20,
                       P_TP_WOW, 40, P_TP_FLUT, 25, P_TP_SAT, 30, P_CH_MIX, 50, P_RV_MIX, 50, END}},
     {"ORGAN DRAWBARS", {ENG1(ENG_ADD, 64, 0, 10, 60), P_MX_O2, 0, P_E1 + E_ATK, 5, P_E1 + E_SUS, 127, P_E1 + E_REL, 20,
                         P_CH_MIX, 90, P_CH_RATE, 60, P_RV_MIX, 40, END}},
-    {"HOLLOW SHIMMER", {ENG1(ENG_ADD, 0, 15, 90, 80), P_MX_O2, 0, SLOW(100, 115), P_RV_MIX, 100, P_RV_SIZE, 125,
+    /* (0.15.6) HOLLOW SHIMMER and HAZE CHOIR rebuilt on wavetables too (ADDITIVE and FORMANT were the heavy part):
+     * HALO and CHIME an octave up, slowly moving; CHOIR and VOCAL, the vowel drifting */
+    {"HOLLOW SHIMMER", {P_O1_TABLE, 11, P_O1_POS, 70, P_O2_TABLE, 15, P_O2_POS, 40, P_O2_SEMI, 12, P_MX_O2, 45,
+                        P_L1 + L_SHAPE, LS_DRIFT, P_L1 + L_RATE, 12, P_L1 + L_DEST, D_O2_POS, P_L1 + L_DEPTH, 50,
+                        P_F1_CUT, 85, SLOW(100, 115), P_RV_MIX, 100, P_RV_SIZE, 125,
                         P_RV_SHIM, 60, P_DL_MIX, 25, END}},
-    {"HAZE CHOIR", {ENG1(ENG_VOX, 30, 64, 50, 15), ENG2(ENG_VOX, 30, 50, 50, 60), P_O2_FINE, -8, P_MX_O1, 127, P_MX_O2, 120,
+    {"HAZE CHOIR", {P_O1_TABLE, 6, P_O1_POS, 20, P_O2_TABLE, 2, P_O2_POS, 50, P_O2_FINE, -8, P_MX_O1, 127, P_MX_O2, 100,
                     P_L1 + L_SHAPE, LS_DRIFT, P_L1 + L_RATE, 10, P_L1 + L_DEST, D_O1_POS, P_L1 + L_DEPTH, 40,
-                    SLOW(90, 105), P_CH_MIX, 70, P_RV_MIX, 95, P_RV_SIZE, 120, END}},
+                    P_F1_CUT, 75, SLOW(90, 105), P_CH_MIX, 70, P_RV_MIX, 95, P_RV_SIZE, 120, P_V_DRIFT, 25, END}},
     {"SOFT MONO BASS", {P_V_MODE, VM_LEGATO, P_V_GLIDE, 40, ENG1(ENG_SAW, 30, 90, 0, 15), P_MX_O2, 0, P_MX_O3, 70,
                         P_O3_SEMI, -12, P_F1_TYPE, F1_LADDER, P_F1_CUT, 35, P_F1_RES, 40, P_F1_ENV, 35, P_E2 + E_DEC, 60,
                         P_E2 + E_SUS, 20, P_E1 + E_SUS, 115, P_E1 + E_REL, 30, P_RV_MIX, 15, END}},
