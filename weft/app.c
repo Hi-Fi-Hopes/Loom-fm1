@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.15"
+#define WEFT_VERSION "0.15.1"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -920,12 +920,22 @@ static void user_migrate(void)           /* 0.9's 16 (OBJ_USER_A, "WFU1") into s
 }
 
 /* ------------------------------------------------------------ state --- */
-#define SOUND_MAGIC 0x57465331u          /* "WFS1" */
+#define SOUND_MAGIC 0x57465331u          /* "WFS1": the values' count only from the record's length */
+#define SOUND_MAGIC2 0x57465332u         /* "WFS2" (0.15.1): the count kept (np) */
+#define WFS1_MAX 245                     /* (0.15.1) a WFS1 record's length was padded to 4 bytes, so 0.14 and 0.15 read
+                                          * leftover bytes as KEYS CH, CTRL CH and the scale: from a WFS1 save, only the
+                                          * values 0.13 had (245) are taken */
 typedef struct {
     uint32_t magic;
     uint8_t preset, edited, rsv[2];
+    uint16_t np, rsv2;
     int8_t p[NPARAM];
 } sound_rec_t;
+typedef struct {                         /* (the WFS1 layout) */
+    uint32_t magic;
+    uint8_t preset, edited, rsv[2];
+    int8_t p[NPARAM];
+} sound_rec1_t;
 
 static struct {
     int page, row, octave;               /* row: K1..K4 turn the top (0) or the bottom (1) row */
@@ -956,11 +966,21 @@ static void sound_defaults(void)
 static void load_all(void)
 {
     sound_rec_t r;
-    int i, len, nold;
+    int i, len, nold = 0;
     /* a save from an older Weft is shorter (new parameters go at the end): what it lacks takes the default */
     len = plat_store_load(OBJ_SOUND, &r, sizeof r);
-    nold = len - (int)__builtin_offsetof(sound_rec_t, p);
-    if (nold > 0 && r.magic == SOUND_MAGIC) {
+    if (len > 0 && r.magic == SOUND_MAGIC2) {
+        nold = len - (int)__builtin_offsetof(sound_rec_t, p);
+        nold = nold < r.np ? nold : r.np;
+    } else if (len > 0 && r.magic == SOUND_MAGIC) {   /* (WFS1: the values sit 4 bytes earlier) */
+        static sound_rec1_t r1;
+        len = plat_store_load(OBJ_SOUND, &r1, sizeof r1);
+        nold = len - (int)__builtin_offsetof(sound_rec1_t, p);
+        nold = nold < WFS1_MAX ? nold : WFS1_MAX;
+        for (i = 0; i < nold && i < NPARAM; i++)
+            r.p[i] = r1.p[i];
+    }
+    if (nold > 0) {
         for (i = 0; i < NPARAM; i++)
             weft_p[i] = i < nold ? (int8_t)clamp(r.p[i], PI[i].lo, PI[i].hi) : PI[i].def;
         if (r.rsv[1] == 1)               /* a user slot, kept by its number (the factory's count may grow) */
@@ -990,7 +1010,9 @@ static int save_sound(void)
 {
     sound_rec_t r;
     int i;
-    r.magic = SOUND_MAGIC;
+    __builtin_memset(&r, 0, sizeof r);
+    r.magic = SOUND_MAGIC2;
+    r.np = NPARAM;
     {
         int pr = ui.preset >= USER_BASE ? ui.preset - USER_BASE : ui.preset;
         r.preset = (uint8_t)pr;

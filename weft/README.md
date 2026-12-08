@@ -288,3 +288,7 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
 - Scales: MAJOR, MINOR, HARM MINOR, MEL MINOR, DORIAN, PHRYGIAN, LYDIAN, MIXOLYDIAN, LOCRIAN, MAJ PENTA, MIN PENTA, BLUES, MAJ BLUES, WHOLE TONE, DIM HALF, DIM WHOLE, HUNGARIAN, DBL HARMONIC, PHRYG DOM, LYDIAN DOM, ALTERED, NEAPOL MAJ, NEAPOL MIN, PERSIAN, ENIGMATIC, BHAIRAV, HIRAJOSHI, IN SEN, IWATO, KUMOI, PELOG, YO, EGYPTIAN, LYDIAN AUG, PROMETHEUS, MAJOR 6TH, MAJ TRIAD, MIN TRIAD, SUS 2, SUS 4, MAJ 7TH, MIN 7TH, ADD 9, FIFTHS, OCTAVES, CHROMATIC.
 - Two keys that land on one note hold it until both let go; a note held while the scale changes lets go as it began.
 - A module's pages no longer need to sit side by side in the page list (SCALE is the ARP pad's third page).
+- 0.15.1: 0.14 and 0.15 read three leftover bytes at the end of an older saved sound as KEYS CH, CTRL CH and the
+  KEY MODE (on Dan's FM-1: keys on channel 2 only, the Launchkey's channel 15 ignored). Saves now keep their count
+  (WFS2); from an older save only the values 0.13 had are read, so the channels come up OMNI and 15, the scale OFF.
+  The MIDI and scale settings are kept with the sound when SAVE is tapped.

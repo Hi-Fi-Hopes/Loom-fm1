@@ -68,3 +68,13 @@ expect preset 129
 expect p245 2
 expect p246 16
 shot midi_kept.png
+# kept over a reboot once SAVE is tapped (0.15.1: the record keeps its count)
+press SAVE
+wait 100
+release SAVE
+wait 500
+reboot
+wait 7600
+expect p245 2
+expect p246 16
+expect p247 0
