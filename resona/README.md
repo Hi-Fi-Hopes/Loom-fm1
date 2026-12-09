@@ -24,7 +24,7 @@ its files are called kristaemileelizabeth.
 
 The same module layout as Chapmania, so the hands find the same places. Launchkey Mini MK4 pads (CC 36..51) and
 encoders (bank 1 CC 21..28, bank 2 CC 52..59), all relative, on **channel 16**; keys on **channel 2** (MIDI page:
-VOICE pad four times; set KEYS CH to OMNI to play from any channel). Custom modes: `launchkey/FM1B-Modules-ch16.syx`,
+VOICE pad five times; set KEYS CH to OMNI to play from any channel). Custom modes: `launchkey/FM1B-Modules-ch16.syx`,
 `launchkey/FM1B-Encoders-ch16.syx` (built by `tools/make_launchkey_syx.py`).
 
 Pads: EXCITER, OBJ A (twice: OBJECT A 2), OBJ B, COUPLE (twice: SYMPATHY), MIXER, FILTER, AMP, ARP / ENV, LFO,
@@ -38,10 +38,11 @@ grows a hill, stems and flowers, a butterfly, then drops the name in a letter at
 
 ## Lights
 
-VISUALS page (VOICE pad twice): LIGHTS picks a light show for the Launchkey's pads and the FM-1's keys (OFF, CHASE,
-MARQUEE, SLOTS, JACKPOT, RAINBOW, SPARKLE, PULSE), LT SPEED its pace, KEY LIGHTS how the keys light (NOTES ONLY,
-ALWAYS LIT, LIT + SHOW). Every sounding note lights its key (keys, arpeggiator, MIDI). The shown module's pad stays
-white.
+The pads and keys run a light show (MARQUEE) while it starts up, then settle: pads in their modules' colours, the
+shown module's pad white, keys glowing, every sounding note's key bright (keys, arpeggiator, MIDI). LIGHTS page (VOICE
+pad three times): LIGHTS picks a show to keep running (OFF, CHASE, MARQUEE, SLOTS, JACKPOT, RAINBOW, SPARKLE, PULSE),
+LT SPEED its pace, KEY LIGHTS how the keys light (NOTES ONLY, ALWAYS LIT, LIT + SHOW). Its picture shows the pads as
+lit now. The MIDI page is VOICE five times.
 
 ## CPU
 

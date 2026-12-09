@@ -3,7 +3,7 @@ p=sys.argv[1]; s=open(p).read()
 if 'id="lkpads"' in s: sys.exit(0)
 html='''<section id="lkpads" aria-label="Module pads (the Launchkey's 16 pads)">
 <div class="lkrow"></div><div class="lkrow"></div>
-<p class="lknote">Module pads: tap one for its page, tap again for its next page. The FM-1's knobs turn the 8 values. The light show is on VISUALS (VOICE twice).</p>
+<p class="lknote">Module pads: tap one for its page, tap again for its next page. The FM-1's knobs turn the 8 values. Lights: the LIGHTS page (VOICE three times).</p>
 </section>
 <style>
 #lkpads{max-width:1000px;margin:10px auto 4px;padding:0 8px}

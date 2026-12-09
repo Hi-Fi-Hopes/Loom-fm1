@@ -25,7 +25,7 @@
  * 52..59), the other channels the keys, program change 0..63 the factory presets. */
 #include "fastmath.h"
 #include "resona.h"
-#define WEFT_VERSION "0.2"
+#define WEFT_VERSION "0.2.1"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -152,7 +152,7 @@ static const pinfo_t PI[NPARAM] = {
     {"MACRO 7", 0, 127, 0, K_NUM}, {"MACRO 8", 0, 127, 0, K_NUM},
     {"VISUAL", 0, NVIS - 1, VIS_ORBIT, K_VIS}, {"COLOUR", 0, 127, 0, K_HUE}, {"GAIN", 0, 127, 64, K_NUM},
     {"SPEED", 0, 127, 50, K_NUM},
-    {"LIGHTS", 0, NLT - 1, LT_MARQUEE, K_LT}, {"LT SPEED", 0, 127, 64, K_NUM}, {"KEY LIGHTS", 0, 2, 2, K_KLT},
+    {"LIGHTS", 0, NLT - 1, LT_OFF, K_LT}, {"LT SPEED", 0, 127, 64, K_NUM}, {"KEY LIGHTS", 0, 2, 1, K_KLT},
     {"MPE", 0, 1, 0, K_ONOFF}, {"MEMBERS", 1, 13, 13, K_NUM}, {"NOTE BEND", 0, 96, 48, K_NUM},
     {"KEYS CH", 0, 16, 2, K_MIDICH}, {"CTRL CH", 1, 16, 16, K_NUM},
     {"KEY MODE", 0, NSCM - 1, 0, K_SCMODE}, {"ROOT", 0, 11, 0, K_ROOT}, {"SCALE", 0, NSCALE - 1, 0, K_SCALE},
@@ -296,7 +296,7 @@ static void vine(int32_t x0, int32_t x1, int32_t y, float ph, uint16_t c)   /* a
 #define PX_SOUNDING (-3)                 /* VOICE: the voices sounding */
 #define PX_CODE (-4)                     /* MPE: (0.13.3) the sound's per-sample code from RAM or the flash (eng_code_ram) */
 enum { PIC_EXC, PIC_OBJA, PIC_OBJB, PIC_COUPLE, PIC_SYM, PIC_MIX, PIC_FILT, PIC_ENV, PIC_LFO, PIC_ARP, PIC_FX,
-       PIC_VOICE, PIC_MTX, PIC_MAC, PIC_VIS, PIC_SCALE };
+       PIC_VOICE, PIC_MTX, PIC_MAC, PIC_VIS, PIC_SCALE, PIC_LIGHTS };
 typedef struct {
     const char *title;
     uint8_t pad, fam, pic, inst;
@@ -348,8 +348,10 @@ static const page_t PAGES[] = {
                                      P_RV_LOCUT}},
     {"FX 4", 12, FAM_FX, PIC_FX, 3, {P_LO_BITS, P_LO_RATE, P_WIDTH, PX_NONE, P_EQ_LOW, P_EQ_MID, P_EQ_FREQ, P_EQ_HIGH}},
     {"VOICE", 13, FAM_SHAPE, PIC_VOICE, 0, {P_V_MODE, P_V_GLIDE, P_V_BEND, P_V_DRIFT, P_V_VOICES, P_V_TRANS, P_V_TUNE, PX_CPU}},
-    {"VISUALS", 13, FAM_SHAPE, PIC_VIS, 1, {P_VIS_MODE, P_VIS_HUE, P_VIS_GAIN, P_VIS_SPEED, P_LT_MODE, P_LT_SPEED,
-                                            P_LT_KEYS, PX_NONE}},
+    {"VISUALS", 13, FAM_SHAPE, PIC_VIS, 1, {P_VIS_MODE, P_VIS_HUE, P_VIS_GAIN, P_VIS_SPEED, PX_NONE, PX_NONE,
+                                            PX_NONE, PX_NONE}},
+    {"LIGHTS", 13, FAM_SHAPE, PIC_LIGHTS, 2, {P_LT_MODE, P_LT_SPEED, P_LT_KEYS, PX_NONE, PX_NONE, PX_NONE, PX_NONE,
+                                              PX_NONE}},
     {"MPE", 13, FAM_SHAPE, PIC_VOICE, 2, {P_MPE_ON, P_MPE_CHANS, P_MPE_RANGE, PX_CODE, P_PRESS_DST, P_PRESS_AMT,
                                           P_SLIDE_DST, P_SLIDE_AMT}},
     {"MIDI", 13, FAM_SHAPE, PIC_VOICE, 3, {P_MIDI_KEYS, P_MIDI_CTL, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE}},
@@ -369,7 +371,7 @@ static const char *const SUB_TITLE[] = {"EXCITER: STRIKE, BOW, DUST", "OBJECT A:
                                         "MATRIX SLOTS 3 AND 4", "MATRIX SLOTS 5 AND 6", "MATRIX SLOTS 7 AND 8",
                                         "MACROS: MATRIX SOURCES", "CHORUS / PHASER",
                                         "DELAY / TAPE", "REVERB / SHIMMER", "LO-FI / EQ / WIDTH",
-                                        "VOICE", "VISUALS", "MPE: PER-NOTE CONTROL", "MIDI CHANNELS", "SCALE: THE KEYS"};
+                                        "VOICE", "VISUALS", "LIGHTS: PADS AND KEYS", "MPE: PER-NOTE CONTROL", "MIDI CHANNELS", "SCALE: THE KEYS"};
 _Static_assert(sizeof SUB_TITLE / sizeof SUB_TITLE[0] == sizeof PAGES / sizeof PAGES[0], "a subtitle a page");
 
 static int page_param(int pg, int k) { return PAGES[pg].p[k]; }
@@ -1335,12 +1337,15 @@ static uint32_t lt_rand(void)
 static int lt_ring(int k) { return k < 8 ? k : 15 - (k - 8); }   /* round the 2 x 8 grid, clockwise */
 static float lt_time(uint32_t now) { return (float)now * 0.001f * (0.25f + 3.0f * (float)weft_p[P_LT_SPEED] * (1.0f / 127.0f)); }
 static uint8_t lt_dim(uint8_t c) { return c == 3 ? 1 : (uint8_t)(c + 2); }
+static uint8_t intro_done;               /* (the start: its own light show, then the setting's) */
+static int lt_mode(void) { return intro_done ? weft_p[P_LT_MODE] : LT_MARQUEE; }
+static int lt_keys_mode(void) { return intro_done ? weft_p[P_LT_KEYS] : 2; }
 static uint8_t lt_pad(int k, uint32_t now)   /* pad k's colour now */
 {
     int f = PAD_FAM[k], ring = lt_ring(k), col = k % 8, step;
     float t = lt_time(now), hit = (float)(now - lt_hit_at) * 0.001f;
     uint8_t fam = FAM_PAD[f][0];
-    switch (weft_p[P_LT_MODE]) {
+    switch (lt_mode()) {
     case LT_CHASE: {                     /* a comet round the pads, its head changing colour each lap */
         int h = (int)(t * 8.0f), d = ((h - ring) % NPAD + NPAD) % NPAD;
         uint8_t head = LT_RB[(h / NPAD) % 12];
@@ -1393,7 +1398,7 @@ static void pad_lights(void)             /* the controller's pads */
     if (weft_view.notes_n != lt_seen_n) {
         lt_seen_n = weft_view.notes_n;
         lt_hit_at = now;
-        if (weft_p[P_LT_MODE] == LT_SPARKLE)
+        if (lt_mode() == LT_SPARKLE)
             for (k = 0; k < 3; k++) {
                 int j = (int)(lt_rand() % NPAD);
                 lt_spark[j] = 4;
@@ -1409,7 +1414,7 @@ static void pad_lights(void)             /* the controller's pads */
         for (k = 0; k < NPAD; k++) {
             if (lt_spark[k])
                 lt_spark[k]--;
-            else if (weft_p[P_LT_MODE] == LT_SPARKLE && lt_rand() % 40u == 0u) {
+            else if (lt_mode() == LT_SPARKLE && lt_rand() % 40u == 0u) {
                 lt_spark[k] = 4;
                 lt_reel[k] = (uint8_t)lt_rand();
             }
@@ -1442,7 +1447,7 @@ static uint32_t lt_keys_show(uint32_t now)
     float t = lt_time(now), hit = (float)(now - lt_hit_at) * 0.001f;
     uint32_t m = 0;
     int k, step;
-    switch (weft_p[P_LT_MODE]) {
+    switch (lt_mode()) {
     case LT_CHASE:
         k = (int)(t * 8.0f) % (2 * NKEYS - 2);
         k = k < NKEYS ? k : 2 * NKEYS - 2 - k;   /* back and forth */
@@ -1490,13 +1495,13 @@ static void key_lights(uint32_t lit, uint32_t keys, uint32_t dim)
     static uint32_t last_show, last_at;
     ringing = eng_note_keys(53 + 12 * ui.octave, &gated);   /* every sounding note: keys, arpeggiator, MIDI */
     keys |= gated;
-    if (weft_p[P_LT_KEYS] == 0) {
+    if (lt_keys_mode() == 0) {
         plat_lights(lit, keys, dim, 0, 1);
         plat_lights_mid(0, ringing & ~keys);
         return;
     }
     plat_lights(lit, keys, dim, all & ~keys, 1);
-    if (weft_p[P_LT_KEYS] < 2)
+    if (lt_keys_mode() < 2)
         show = 0;
     else if (now - last_at >= 40u) {
         last_at = now;
@@ -2596,6 +2601,36 @@ static void draw_visual(float dt)
     }
 }
 
+static uint16_t intro_mix(uint16_t c, uint16_t to, float f);
+static uint16_t lk_rgb(uint8_t c)       /* a Launchkey palette colour, as the screen shows it */
+{
+    static const uint8_t I[13] = {5, 9, 13, 17, 21, 33, 37, 41, 45, 49, 53, 57, 3};
+    static const uint16_t R[13] = {RGB(255, 42, 42), RGB(255, 138, 30), RGB(255, 225, 30), RGB(157, 255, 42),
+                                   RGB(46, 227, 90), RGB(30, 224, 200), RGB(30, 200, 255), RGB(42, 140, 255),
+                                   RGB(61, 91, 255), RGB(154, 77, 255), RGB(255, 61, 240), RGB(255, 42, 154),
+                                   RGB(246, 246, 246)};
+    int i;
+    for (i = 0; i < 13; i++) {
+        if (c == I[i])
+            return R[i];
+        if (c == (I[i] == 3 ? 1 : I[i] + 2))
+            return intro_mix(R[i], C_BG, 0.35f);
+    }
+    return C_LINE;
+}
+static void pic_lights(uint16_t c)       /* the controller's pads as they are lit now, and the keys */
+{
+    int k;
+    uint32_t show = weft_p[P_LT_KEYS] >= 2 ? lt_keys_show(plat_ms()) : 0u;
+    (void)c;
+    for (k = 0; k < NPAD; k++)
+        cv_rrect(20 + (k % 8) * 26, 6 + (k / 8) * 24, 22, 20, 5, lk_rgb(lt_sent[k] == 0xFF ? lt_want[k] : lt_sent[k]));
+    for (k = 0; k < NKEYS; k++) {        /* the keys: a dot each, bright where the show is */
+        int lit = weft_p[P_LT_KEYS] > 0;
+        cv_disc(16 + k * 8, 66, 2, show >> k & 1u ? C_SUN : lit ? C_DIM : C_LINE);
+    }
+}
+
 static void draw_picture(void)
 {
     const page_t *pg = &PAGES[ui.page];
@@ -2619,6 +2654,7 @@ static void draw_picture(void)
     case PIC_SCALE: pic_scale(c); break;
     case PIC_FX: bars(pg->p, 4, c); break;
     case PIC_VOICE: pic_voice(c); break;
+    case PIC_LIGHTS: pic_lights(c); break;
     case PIC_MTX: pic_matrix(pg->inst, c); break;
     case PIC_MAC: bars(pg->p, 8, c); break;
     default: break;
@@ -2697,7 +2733,6 @@ void app_ui_init(void)
 #define INTRO_MS 7000u
 #define C_HILL RGB(40, 92, 52)
 static uint32_t intro_at;
-static uint8_t intro_done;
 static uint16_t intro_mix(uint16_t c, uint16_t to, float f)   /* c toward `to` by 1 - f (f 1: c as it is) */
 {
     int r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31, r2 = (to >> 11) & 31, g2 = (to >> 5) & 63, b2 = to & 31;
@@ -2829,6 +2864,7 @@ static int intro_frame(uint32_t now)     /* 1 while the intro has the screen */
             ms = INTRO_MS;
     if (ms >= INTRO_MS || ui.keys || ui.btn) {
         intro_done = 1;
+        lt_force = 1;                    /* (the pads back from the start's show) */
         ui.redraw = 7;
         return 0;
     }
