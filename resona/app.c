@@ -25,7 +25,7 @@
  * 52..59), the other channels the keys, program change 0..63 the factory presets. */
 #include "fastmath.h"
 #include "resona.h"
-#define WEFT_VERSION "0.2.2"
+#define WEFT_VERSION "0.2.3"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -910,14 +910,15 @@ static int32_t mi_arp_seen;
 static volatile int32_t mi_pc_n, mi_pc;
 static int32_t mi_pc_seen;
 
+static uint8_t lt_sent[NPAD];           /* (the light show's: the colour last sent to each pad) */
 static void midi_ctl(uint32_t st, uint32_t d1, uint32_t d2)
 {
     uint32_t ty = st & 0xF0u;
     /* the pads: notes 36..51, or CCs 36..51 (a custom mode's pads set to CC: 127 pressed, 0 let go) */
     if ((ty == 0x90u || ty == 0x80u || ty == 0xB0u) && d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD) {
         uint32_t k = d1 - MI_PAD_NOTE;
-        if (d2 && d2 < 100u)             /* a press is high (the Launchkey's 127): our own pad colours (59 and under)
-                                          * coming back through a MIDI box's routing are not presses */
+        if (d2 && d2 == lt_sent[k])      /* our own colour for this pad coming back through a MIDI box's routing is
+                                          * not a press (a press can be any velocity: only the exact echo is dropped) */
             return;
         if ((ty == 0x90u || ty == 0xB0u) && d2) {
             mi_pad_held |= 1u << k;
@@ -1036,8 +1037,9 @@ static void midi_in(void)                /* the audio interrupt, before the engi
             continue;
         if (ty == 0xB0u && (st & 0x0Fu) != MIDI_CTL_CH && (!MIDI_KEYS_CH || (st & 0x0Fu) != MIDI_KEYS_CH - 1u)
             && ((d1 >= MI_ENC_CC && d1 < MI_ENC_CC + 8u) || (d1 >= MI_ENC2_CC && d1 < MI_ENC2_CC + 8u)
-                || (d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD)))
-            mi_away = 1;                 /* another unit's controls */
+                || (d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD && d2 >= 100u)))
+            mi_away = 1;                 /* another unit's controls (a pad only by a press: the other unit's own pad
+                                          * colours, 59 and under, can reach this one through a MIDI box) */
         if ((st & 0x0Fu) != MIDI_CTL_CH && MIDI_KEYS_CH && (st & 0x0Fu) != MIDI_KEYS_CH - 1u
             && !(weft_p[P_MPE_ON] && (st & 0x0Fu) >= 1u && (st & 0x0Fu) <= (uint32_t)weft_p[P_MPE_CHANS]))
             continue;                    /* another channel's: for the other FM-1 (MPE members are channels 2..14,

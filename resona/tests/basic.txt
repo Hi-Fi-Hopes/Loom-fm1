@@ -38,13 +38,27 @@ shot objb.png
 # the shown module's pad is white
 wait 200
 expect padcol 3
-# our own pad colours coming back (values under 100) are not presses
-midi BF 24 39
+# our own pad colour coming back (the exact value sent: EXCITER's pad has its dim colour) is not a press
+midi BF 24 3B
 wait 50
 midi BF 24 00
 wait 50
 expect page 3
+# a soft press (a velocity-sensitive pad sends any value) still is: OBJ A, then OBJ B again
+midi 9F 25 28
+wait 20
+midi 8F 25 00
+wait 50
+expect page 1
+midi 9F 26 50
+wait 20
+midi 8F 26 00
+wait 50
+expect page 3
 # the Launchkey in the other unit's mode (channel 15): this one goes quiet on it, back at the first touch on 16
+expect away 0
+midi BE 24 2D
+wait 50
 expect away 0
 midi BE 15 41
 wait 50
