@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.19"
+#define WEFT_VERSION "0.19.1"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -1169,6 +1169,10 @@ static void midi_ctl(uint32_t st, uint32_t d1, uint32_t d2)
     /* the pads: notes 36..51, or CCs 36..51 (a custom mode's pads set to CC: 127 pressed, 0 let go) */
     if ((ty == 0x90u || ty == 0x80u || ty == 0xB0u) && d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD) {
         uint32_t k = d1 - MI_PAD_NOTE;
+        /* (0.19.1) a press is a high value (the Launchkey's 127). Our own pad colours (51 and under) coming back
+         * through a MIDI box's routing would otherwise read as presses of other pads, switching pages by themselves */
+        if (d2 && d2 < 100u)
+            return;
         if ((ty == 0x90u || ty == 0xB0u) && d2) {
             mi_pad_held |= 1u << k;
             mi_pad_n[k]++;

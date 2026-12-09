@@ -368,3 +368,7 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
   running up and down), JACKPOT (a marquee, the whole row flashing at each arpeggiated note). P_LIGHTS is the last
   parameter (NPARAM 256 = USER_PSIZE: no room for more without a new user-slot layout); IS_KEPT() names the
   parameters a preset leaves alone. Test lights.txt.
+- 0.19.1: Dan, through a CME H2MIDI Pro: the Launchkey's pads worked only part of the time. A pad press is now only
+  a high value (the Launchkey sends 127); values 1-99 on the pads' notes and CCs are ignored. Chapmania's own pad
+  colours (51 and under, sent as notes and CCs on the control channel) coming back through a MIDI box's routing read
+  as presses of other pads before, switching pages by themselves. Test pad_echo.txt.
