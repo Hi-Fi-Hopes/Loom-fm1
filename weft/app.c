@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.19.2"
+#define WEFT_VERSION "0.19.3"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -1147,6 +1147,8 @@ static void preset_store(int w)          /* SAVE + white key w: the sound into U
 #define MIDI_KEYS_CH ((uint32_t)weft_p[P_MIDI_KEYS])         /* the keys' channel, 1-16; 0 OMNI */
 static volatile uint32_t mi_ctl_at;      /* (0.14) when this unit's controller last spoke: after a pause, redraw its pads and screen */
 static volatile uint8_t mi_ctl_fresh;
+static volatile uint8_t mi_away;          /* (0.19.3) the controller's encoders or pads heard on another unit's channel:
+                                           * the Launchkey is in the other FM-1's mode, so this one stops drawing on it */
 #define MI_PAD_NOTE 36u
 #define MI_ENC_CC 21u
 #define MI_ENC2_CC 52u                   /* encoder bank 2: the FM-1's own knobs and a few more */
@@ -1288,14 +1290,19 @@ static void midi_in(void)                /* the audio interrupt, before the engi
         }
         if (st >= 0xF0u || !(st & 0x80u))
             continue;
+        if (ty == 0xB0u && (st & 0x0Fu) != MIDI_CTL_CH && (!MIDI_KEYS_CH || (st & 0x0Fu) != MIDI_KEYS_CH - 1u)
+            && ((d1 >= MI_ENC_CC && d1 < MI_ENC_CC + 8u) || (d1 >= MI_ENC2_CC && d1 < MI_ENC2_CC + 8u)
+                || (d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD)))
+            mi_away = 1;                 /* (0.19.3) another unit's controls */
         if ((st & 0x0Fu) != MIDI_CTL_CH && MIDI_KEYS_CH && (st & 0x0Fu) != MIDI_KEYS_CH - 1u
             && !(weft_p[P_MPE_ON] && (st & 0x0Fu) <= (uint32_t)weft_p[P_MPE_CHANS]))
             continue;                    /* (0.14) another channel's: for the other FM-1 */
         mi_last = 1u << 24 | st << 16 | d1 << 8 | d2;
         if ((st & 0x0Fu) == MIDI_CTL_CH) {
             uint32_t now = plat_ms();
-            if (now - mi_ctl_at > 1500u)
+            if (now - mi_ctl_at > 1500u || mi_away)
                 mi_ctl_fresh = 1;
+            mi_away = 0;
             mi_ctl_at = now;
         }
         if (ty == 0xC0u) {
@@ -1811,7 +1818,7 @@ static void pad_lights(void)             /* the controller's pads: the module sh
 {
     uint32_t link = plat_midi_out_link();
     int k;
-    if (ui.lights_page == ui.page && ui.lights_link == link)
+    if ((ui.lights_page == ui.page && ui.lights_link == link) || mi_away)
         return;
     if (plat_midi_out_room(TO_USB) < 2 * NPAD)
         return;                          /* (nobody listening, or the queue busy: next frame) */
@@ -1907,8 +1914,21 @@ static void lk_screen(void)
     uint32_t link = plat_midi_out_link();
     char t[24];
     int k;
+    static uint8_t blanked;
     if (!plat_midi_out_room(TO_USB))
         return;
+    if (mi_away) {                       /* (0.19.3) the other unit's turn: our encoder texts cleared once, then quiet */
+        if (!blanked && lkx_room() >= 8 * 2 * 12) {
+            for (k = 0; k < 8; k++) {
+                lk_send(0x06, 0x15u + (uint32_t)k, 0, " ");
+                lk_send(0x06, 0x15u + (uint32_t)k, 1, " ");
+            }
+            blanked = 1;
+        }
+        lkx_drain();
+        return;
+    }
+    blanked = 0;
     if (link != lk_link || mi_ctl_fresh) {   /* a new connection, or (0.14) this unit's controller back after a pause
                                               * (the other FM-1 may have drawn on it): everything again */
         lk_link = link;

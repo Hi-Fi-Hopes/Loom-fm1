@@ -375,3 +375,7 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
 - 0.19.2: Dan: FM1-A (KEYS CH 1) still played the Launchkey's channel 2 (meant for FM1-B). MPE on lets its member
   channels (2 to MEMBERS + 1) play whatever KEYS CH says, and MPE is kept across presets, so it stays on from the
   K-Board's set-up. The MIDI page now shows MPE and MEMBERS too (cells 3, 4) to turn it off there. Test mpe_ch.txt.
+- 0.19.3: Dan: with the Launchkey in FM1-B's mode (ch 16), FM1-A still wrote its names to the Launchkey's screen.
+  Encoder or pad CCs heard on a channel that is neither this unit's CTRL CH nor its KEYS CH mean the Launchkey is
+  in another unit's mode: Chapmania clears its eight encoder texts once and sends no screen text or pad colours
+  until its own control channel speaks again, then draws everything afresh. Test lk_away.txt (see midi_out.txt).
