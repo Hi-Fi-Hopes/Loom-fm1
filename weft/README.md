@@ -379,3 +379,9 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
   Encoder or pad CCs heard on a channel that is neither this unit's CTRL CH nor its KEYS CH mean the Launchkey is
   in another unit's mode: Chapmania clears its eight encoder texts once and sends no screen text or pad colours
   until its own control channel speaks again, then draws everything afresh. Test lk_away.txt (see midi_out.txt).
+
+## MIDI clock
+
+Incoming MIDI clock (any port; 24 ticks a beat) sets the tempo of the arp and the tempo-synced delay, and the ARP page
+shows it. About 500 ms after the last tick the unit goes back to its own TEMPO setting. Start and stop still turn the
+arp on and off. The arp's steps follow the clock's tempo, not its exact tick positions. Test: `tests/clock.txt`.
