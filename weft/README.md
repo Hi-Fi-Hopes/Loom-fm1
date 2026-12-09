@@ -318,3 +318,13 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
   heaviest). The e-pianos on TINE and WARM with envelope 3 on the position and envelope 2 on the filter for the
   strike; HOLLOW SHIMMER on HALO and CHIME an octave up, drifting; HAZE CHOIR on CHOIR and VOCAL with the vowel
   drifting. Effects unchanged. On the host a voice of each now costs about what a drone's does.
+- 0.16: the wave editor. Four user waves, USER 1-4 at the end of an oscillator's TABLE list, each two frames (A at
+  POSITION 0, B at 127; the sound moves between them as with any wavetable) of sixteen harmonics. The OSC 3 pad's
+  next pages: WAVE 1-8 and WAVE 9-16 (each encoder a harmonic's level, 0-127) and WAVE TOOLS: WAVE (which of the
+  four), FRAME (A or B), FROM and FROM POS (a factory table and where in it), COPY IN (turn right: that frame's
+  harmonics into the frame being edited), SHAPE (turn: a starting shape: saw, square, triangle, sine, organ, hollow,
+  bell, bright, octaves), A / B (right: A copied to B; left: B to A), PLAY ON (right: oscillator 1 plays this wave;
+  left: oscillator 2). The picture shows the frame's harmonics and both frames' waves. The four waves are the same for
+  every sound and saved on their own two seconds after an edit (store object OBJ_WAVES at 0xCC000); a sound keeps
+  which USER wave it plays. Each frame is drawn to the same level, band-limited like the factory tables (a 256-point
+  cycle, then 64, 32, 16), and costs what a wavetable does. Test weft/tests/wave.txt.

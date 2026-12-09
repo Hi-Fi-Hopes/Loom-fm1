@@ -517,6 +517,7 @@ static HOT_AT __attribute__((noinline)) void HOT(voice_block)(vb_t *b, voice_t *
                             : t1 == ENG_PLUCK ? pluck_run(&x->pl[0], pl_buf[v][0], per[0], p1, loss[0])
                             : t1 == ENG_RESO ? reso_out(&x->rs[0], &b->rc[0], b->eo1[0])
                             : t1 == ENG_KIT ? kb[0][i - j]
+                            : t1 >= ENG_U1 ? uw_read(t1 - ENG_U1, mip1, p1, mutate(x->ph1, m1, ma1, fm1))
                             : t1 >= ENG_SAW ? HOT(misc_run)(&x->ms[0], &b->mc[0], t1, inc1)
                                          : wt_read(t1, mip1, p1, mutate(x->ph1, m1, ma1, fm1))) : 0.0f;
                 sb = (l2 > 0.0f || ring > 0.0f || (m1 == MUT_FM && s1 == MSRC_OTHER))
@@ -524,6 +525,7 @@ static HOT_AT __attribute__((noinline)) void HOT(voice_block)(vb_t *b, voice_t *
                             : t2 == ENG_PLUCK ? pluck_run(&x->pl[1], pl_buf[v][1], per[1], p2, loss[1])
                             : t2 == ENG_RESO ? reso_out(&x->rs[1], &b->rc[1], b->eo1[1])
                             : t2 == ENG_KIT ? kb[1][i - j]
+                            : t2 >= ENG_U1 ? uw_read(t2 - ENG_U1, mip2, p2, mutate(x->ph2, m2, ma2, fm2))
                             : t2 >= ENG_SAW ? HOT(misc_run)(&x->ms[1], &b->mc[1], t2, inc2)
                                          : wt_read(t2, mip2, p2, mutate(x->ph2, m2, ma2, fm2))) : 0.0f;
                 if (m1 == MUT_FOLD)

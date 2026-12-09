@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.15.7"
+#define WEFT_VERSION "0.16"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -213,8 +213,18 @@ static const uint8_t FAM_PAD[NFAM][2] = {{45, 47}, {49, 51}, {9, 11}, {21, 23}, 
 #define PX_CPU (-2)                      /* VOICE: the audio's load, shown, not set */
 #define PX_SOUNDING (-3)                 /* VOICE: the voices sounding */
 #define PX_CODE (-4)                     /* MPE: (0.13.3) the sound's per-sample code from RAM or the flash (eng_code_ram) */
+/* (0.16) the wave editor's cells: not the sound's parameters but the user waves (eng_uw), kept on their own */
+#define PX_UW_SEL (-20)                  /* which user wave */
+#define PX_UW_FRAME (-21)                /* A or B */
+#define PX_UW_FROM (-22)                 /* a factory table to copy */
+#define PX_UW_FPOS (-23)                 /* its position */
+#define PX_UW_GRAB (-24)                 /* turn right: copy it into the frame */
+#define PX_UW_SHAPE (-25)                /* turn: a starting shape into the frame */
+#define PX_UW_ATOB (-26)                 /* turn right: frame A into B (left: B into A) */
+#define PX_UW_USE (-27)                  /* turn right: oscillator 1 plays this wave (left: oscillator 2) */
+#define PX_UH(k) (-100 - (k))            /* harmonic k+1's level */
 enum { PIC_OSC, PIC_OSC3, PIC_MUT, PIC_MIX, PIC_FILT, PIC_ENV, PIC_LFO, PIC_ARP, PIC_FX, PIC_VOICE, PIC_MTX, PIC_MAC,
-       PIC_VIS, PIC_SCALE };
+       PIC_VIS, PIC_SCALE, PIC_WAVE };
 typedef struct {
     const char *title;
     uint8_t pad, fam, pic, inst;
@@ -266,6 +276,12 @@ static const page_t PAGES[] = {
                                           P_SLIDE_DST, P_SLIDE_AMT}},
     {"MIDI", 13, FAM_SHAPE, PIC_VOICE, 3, {P_MIDI_KEYS, P_MIDI_CTL, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE}},
     {"SCALE", 7, FAM_FX, PIC_SCALE, 2, {P_SC_MODE, P_SC_ROOT, P_SC_SCALE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE}},
+    /* (0.16) the wave editor, on the OSC 3 pad */
+    {"WAVE 1-8", 2, FAM_OSC, PIC_WAVE, 0, {PX_UH(0), PX_UH(1), PX_UH(2), PX_UH(3), PX_UH(4), PX_UH(5), PX_UH(6), PX_UH(7)}},
+    {"WAVE 9-16", 2, FAM_OSC, PIC_WAVE, 1, {PX_UH(8), PX_UH(9), PX_UH(10), PX_UH(11), PX_UH(12), PX_UH(13), PX_UH(14),
+                                           PX_UH(15)}},
+    {"WAVE TOOLS", 2, FAM_OSC, PIC_WAVE, 2, {PX_UW_SEL, PX_UW_FRAME, PX_UW_FROM, PX_UW_FPOS, PX_UW_GRAB, PX_UW_SHAPE,
+                                            PX_UW_ATOB, PX_UW_USE}},
 };
 #define NPAGE ((int)(sizeof PAGES / sizeof PAGES[0]))
 #define NPAD 16
@@ -280,7 +296,8 @@ static const char *const SUB_TITLE[] = {"OSCILLATOR 1", "OSC 1: ITS ENGINE", "OS
                                         "MATRIX SLOTS 3 AND 4", "MATRIX SLOTS 5 AND 6", "MATRIX SLOTS 7 AND 8",
                                         "MACROS: MATRIX SOURCES", "CHORUS / PHASER",
                                         "DELAY / TAPE", "REVERB / SHIMMER", "LO-FI / EQ / WIDTH",
-                                        "VOICE", "VISUALS", "MPE: PER-NOTE CONTROL", "MIDI CHANNELS", "SCALE: THE KEYS"};
+                                        "VOICE", "VISUALS", "MPE: PER-NOTE CONTROL", "MIDI CHANNELS", "SCALE: THE KEYS",
+                                        "WAVE: HARMONICS 1-8", "WAVE: HARMONICS 9-16", "WAVE: TOOLS"};
 _Static_assert(sizeof SUB_TITLE / sizeof SUB_TITLE[0] == sizeof PAGES / sizeof PAGES[0], "a subtitle a page");
 
 /* an engine page's knobs follow its oscillator's engine: FM's RATIO, FEEDBACK and SCAN, or the other engines'
@@ -292,7 +309,7 @@ static int page_param(int pg, int k)
         return p;
     o = PAGES[pg].p[2] == P_O2_RATIO;
     t = weft_p[o ? P_O2_TABLE : P_O1_TABLE];
-    if (t == ENG_FM || t < WEFT_TABLES)
+    if (t == ENG_FM || t < WEFT_TABLES || t >= ENG_U1)
         return p;
     if (p == (o ? P_O2_RATIO : P_O1_RATIO))
         return o ? P_O2_E1 : P_O1_E1;
@@ -323,14 +340,14 @@ static void eng_defaults(int p)           /* TABLE turned to an engine: its own 
     if (p == P_DK_TUNE || p == P_DK_LVL) /* (and the drum's own, packed) */
         weft_p[P_DK + (uint32_t)weft_p[P_DK_SEL] % 24u] =
             (int8_t)((weft_p[P_DK_TUNE] + 12) * 10 + weft_p[P_DK_LVL] - 125);
-    static const int8_t D[NOSCT - ENG_PLUCK][3] = {{70, 30, 80}, {70, 30, 80}, {64, 0, 30}, {0, 0, 0}, {127, 0, 0},
+    static const int8_t D[ENG_U1 - ENG_PLUCK][3] = {{70, 30, 80}, {70, 30, 80}, {64, 0, 30}, {0, 0, 0}, {127, 0, 0},
                                                    {40, 0, 20}, {60, 50, 60}, {64, 0, 30}, {20, 64, 40},
                                                    {64, 64, 20}, {60, 50, 30}};
     int t, k;
     if (p != P_O1_TABLE && p != P_O2_TABLE)
         return;
     t = weft_p[p];
-    if (t < ENG_PLUCK || t >= NOSCT)
+    if (t < ENG_PLUCK || t >= ENG_U1)
         return;
     for (k = 0; k < 3; k++)
         weft_p[(p == P_O2_TABLE ? P_O2_E1 : P_O1_E1) + k] = D[t - ENG_PLUCK][k];
@@ -339,14 +356,14 @@ static void eng_defaults(int p)           /* TABLE turned to an engine: its own 
 }
 static const char *pname(int p)
 {
-    static const char *const EN[NOSCT - ENG_PLUCK][3] = {
+    static const char *const EN[ENG_U1 - ENG_PLUCK][3] = {
         {"DECAY", "PICK", "TONE"}, {"DECAY", "EXCITE", "BRIGHT"}, {"MIX", "SUB", "DRIFT"}, {"SHAPE", "FOLD", "SUB"},
         {"BITS", "ARP", "NOISE"}, {"WAVE", "SPREAD", "DETUNE"}, {"TINE", "BARK", "DECAY"},
         {"ODD/EVEN", "STRETCH", "SHIMMER"}, {"BREATH", "SIZE", "SOFT"}, {"DECAY", "SNAP", "HUMAN"},
         {"BREATH", "CHIFF", "FLUTTER"}};
     if (p >= P_O1_E1 && p <= P_O2_E3) {
         int o = p >= P_O2_E1, t = weft_p[o ? P_O2_TABLE : P_O1_TABLE];
-        return t >= ENG_PLUCK && t < NOSCT ? EN[t - ENG_PLUCK][(p - P_O1_E1) % 3] : PI[p].name;
+        return t >= ENG_PLUCK && t < ENG_U1 ? EN[t - ENG_PLUCK][(p - P_O1_E1) % 3] : PI[p].name;
     }
     return PI[p].name;
 }
@@ -1372,11 +1389,13 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 void app_panic(void) { eng_panic(); }
 void app_overload(void) { eng_overload(); }
 
+static void uw_load(void);
 void app_init(void)
 {
     int k;
     load_all();
     eng_init();
+    uw_load();                           /* (0.16) the user waves */
     eng_two_cores = plat_cpu2_set(1) == 0;   /* (0.15.6) the second core takes half the voices (one core if it can't) */
     sc_reset();
     ui.touched = -1;
@@ -1449,6 +1468,178 @@ static void pad_press(int pad)           /* a module's pad (or button): its page
     (void)count;
 }
 
+/* ------------------------------------------------- (0.16) the wave editor --- */
+static void plot(float *y, int n, int32_t x0, int32_t y0, int32_t w, int32_t h, uint16_t c);
+/* Four user waves (USER 1-4 on an oscillator's TABLE), each two frames of sixteen harmonics: A at POSITION 0, B at
+ * 127, the sound moving between them. The same four for every sound; kept in OBJ_WAVES, saved a moment after an edit */
+#define UW_MAGIC 0x31574657u              /* "WFW1" */
+typedef struct { uint32_t magic; uint8_t w[NUSERW][2][UW_H]; } uw_rec_t;
+static struct { uint8_t sel, frame, from, fpos, shape; uint32_t dirty_at; } uwe = {0, 0, 9, 64, 0, 0};
+#define NUW_SHAPE 9
+static const char *const UW_SHAPE_NAME[NUW_SHAPE] = {"SAW", "SQUARE", "TRIANGLE", "SINE", "ORGAN", "HOLLOW", "BELL",
+                                                     "BRIGHT", "OCTAVES"};
+static void uw_load(void)
+{
+    uw_rec_t r;
+    if (plat_store_load(OBJ_WAVES, &r, sizeof r) == (int)sizeof r && r.magic == UW_MAGIC) {
+        int u;
+        memcpy(eng_uw, r.w, sizeof r.w);
+        for (u = 0; u < NUSERW; u++)
+            eng_uw_build(u);
+    }
+}
+static void uw_save(void)
+{
+    uw_rec_t r;
+    r.magic = UW_MAGIC;
+    memcpy(r.w, eng_uw, sizeof r.w);
+    plat_store_save(OBJ_WAVES, &r, sizeof r);
+}
+static void uw_changed(void)
+{
+    eng_uw_build(uwe.sel);
+    uwe.dirty_at = plat_ms() | 1u;
+    ui.redraw |= 6;
+}
+static void uw_shape(int sh)             /* a starting shape into the frame being edited */
+{
+    uint8_t *a = eng_uw[uwe.sel][uwe.frame];
+    int h;
+    for (h = 1; h <= UW_H; h++) {
+        int v = 0, odd = h & 1;
+        switch (sh) {
+        case 0: v = 127 / h; break;                          /* SAW */
+        case 1: v = odd ? 127 / h : 0; break;                /* SQUARE */
+        case 2: v = odd ? 127 / (h * h) : 0; break;          /* TRIANGLE */
+        case 3: v = h == 1 ? 127 : 0; break;                 /* SINE */
+        case 4: v = h == 1 || h == 2 || h == 3 || h == 4 || h == 6 || h == 8 ? 127 - 12 * (h > 2) : 0; break;   /* ORGAN */
+        case 5: v = odd ? 127 - 6 * h : 0; break;            /* HOLLOW */
+        case 6: v = h == 1 ? 127 : h == 4 ? 90 : h == 7 ? 70 : h == 11 ? 50 : h == 15 ? 35 : 0; break;   /* BELL */
+        case 7: v = 127; break;                              /* BRIGHT */
+        default: v = h == 1 || h == 2 || h == 4 || h == 8 || h == 16 ? 127 - 8 * (h > 1) * (h / 2) : 0; break;   /* OCTAVES */
+        }
+        a[h - 1] = (uint8_t)(v < 0 ? 0 : v > 127 ? 127 : v);
+    }
+}
+static int uw_cell(int p) { return p == PX_UW_SEL || p == PX_UW_FRAME || p == PX_UW_FROM || p == PX_UW_FPOS
+                                   || p == PX_UW_GRAB || p == PX_UW_SHAPE || p == PX_UW_ATOB || p == PX_UW_USE
+                                   || (p <= PX_UH(0) && p > PX_UH(UW_H)); }
+static const char *uw_name(int p)
+{
+    static char h[4];
+    if (p <= PX_UH(0) && p > PX_UH(UW_H)) {
+        h[0] = 0;
+        text_cat(h, "H");
+        int_text(PX_UH(0) - p + 1, h + 1);
+        return h;
+    }
+    switch (p) {
+    case PX_UW_SEL: return "WAVE";
+    case PX_UW_FRAME: return "FRAME";
+    case PX_UW_FROM: return "FROM";
+    case PX_UW_FPOS: return "FROM POS";
+    case PX_UW_GRAB: return "COPY IN";
+    case PX_UW_SHAPE: return "SHAPE";
+    case PX_UW_ATOB: return "A / B";
+    default: return "PLAY ON";
+    }
+}
+static int uw_value(int p, char *t)      /* its value as text; the bar's share 0..127 (-1: none) */
+{
+    t[0] = 0;
+    if (p <= PX_UH(0) && p > PX_UH(UW_H)) {
+        int v = eng_uw[uwe.sel][uwe.frame][PX_UH(0) - p];
+        int_text(v, t);
+        return v;
+    }
+    switch (p) {
+    case PX_UW_SEL: text_cat(t, eng_table_name(ENG_U1 + uwe.sel)); return -1;
+    case PX_UW_FRAME: text_cat(t, uwe.frame ? "B" : "A"); return -1;
+    case PX_UW_FROM: text_cat(t, eng_table_name(uwe.from)); return -1;
+    case PX_UW_FPOS: int_text(uwe.fpos, t); return uwe.fpos;
+    case PX_UW_GRAB: text_cat(t, "TURN >"); return -1;
+    case PX_UW_SHAPE: text_cat(t, UW_SHAPE_NAME[uwe.shape]); return -1;
+    case PX_UW_ATOB: text_cat(t, "A>B  B<A"); return -1;
+    default: text_cat(t, "1>  <2"); return -1;
+    }
+}
+static void uw_turn(int p, int e)
+{
+    int u = uwe.sel;
+    if (!e)
+        return;
+    if (p <= PX_UH(0) && p > PX_UH(UW_H)) {
+        uint8_t *a = &eng_uw[u][uwe.frame][PX_UH(0) - p];
+        int v = (int)*a + (e > 1 || e < -1 ? e * 2 : e);
+        *a = (uint8_t)(v < 0 ? 0 : v > 127 ? 127 : v);
+        uw_changed();
+        return;
+    }
+    switch (p) {
+    case PX_UW_SEL: uwe.sel = (uint8_t)((uwe.sel + (e > 0 ? 1 : NUSERW - 1)) % NUSERW); break;
+    case PX_UW_FRAME: uwe.frame = e > 0; break;
+    case PX_UW_FROM: uwe.from = (uint8_t)((uwe.from + (e > 0 ? 1 : WEFT_TABLES - 1)) % WEFT_TABLES); break;
+    case PX_UW_FPOS: {
+        int v = uwe.fpos + e * (e > 1 || e < -1 ? 2 : 1);
+        uwe.fpos = (uint8_t)(v < 0 ? 0 : v > 127 ? 127 : v);
+        break;
+    }
+    case PX_UW_GRAB:
+        if (e > 0) {
+            eng_uw_grab(u, uwe.frame, uwe.from, (float)uwe.fpos / 127.0f);
+            uw_changed();
+            app_say("WAVE", "COPIED IN");
+        }
+        break;
+    case PX_UW_SHAPE:
+        uwe.shape = (uint8_t)((uwe.shape + (e > 0 ? 1 : NUW_SHAPE - 1)) % NUW_SHAPE);
+        uw_shape(uwe.shape);
+        uw_changed();
+        break;
+    case PX_UW_ATOB:
+        memcpy(eng_uw[u][e > 0 ? 1 : 0], eng_uw[u][e > 0 ? 0 : 1], UW_H);
+        uw_changed();
+        app_say("WAVE", e > 0 ? "A COPIED TO B" : "B COPIED TO A");
+        break;
+    default:                             /* PLAY ON: the oscillator's TABLE to this wave (the sound is edited) */
+        weft_p[e > 0 ? P_O1_TABLE : P_O2_TABLE] = (int8_t)(ENG_U1 + u);
+        if (e < 0 && !weft_p[P_MX_O2])
+            weft_p[P_MX_O2] = 100;
+        ui.edited = ui.dirty = 1;
+        app_say(e > 0 ? "OSC 1" : "OSC 2", eng_table_name(ENG_U1 + u));
+        break;
+    }
+    ui.redraw |= 6;
+}
+static void uw_tick(uint32_t now)        /* saved two seconds after the last edit */
+{
+    if (uwe.dirty_at && now - uwe.dirty_at >= 2000u) {
+        uwe.dirty_at = 0;
+        uw_save();
+    }
+}
+static void pic_wave(int inst, uint16_t c)   /* the frame's harmonics as bars, and both frames' waves */
+{
+    float y[64];
+    int h, u = uwe.sel;
+    char t[24];
+    for (h = 0; h < UW_H; h++) {
+        int v = eng_uw[u][uwe.frame][h], ed = inst == 2 || (h >> 3) == inst;
+        int32_t bh = v * 56 / 127;
+        cv_rect(8 + h * 7, 74 - bh, 5, bh ? bh : 1, ed ? c : C_LINE);
+    }
+    eng_frame(ENG_U1 + u, 0.0f, MUT_OFF, 0.0f, y, 64, 0);
+    plot(y, 64, 128, 14, 104, 28, uwe.frame ? C_LINE : c);
+    eng_frame(ENG_U1 + u, 1.0f, MUT_OFF, 0.0f, y, 64, 0);
+    plot(y, 64, 128, 48, 104, 28, uwe.frame ? c : C_LINE);
+    t[0] = 0;
+    text_cat(t, eng_table_name(ENG_U1 + u));
+    text_cat(t, uwe.frame ? "  FRAME B" : "  FRAME A");
+    cv_text(8, 4, &FONT_XS, t, C_WHITE);
+    cv_text(120, 4, &FONT_XS, "A", uwe.frame ? C_DIM : c);
+    cv_text(120, 38, &FONT_XS, "B", uwe.frame ? c : C_DIM);
+}
+
 /* a value turned by e steps; frac[] keeps the rest so a fine controller turns a short list slowly */
 static int32_t turn_rest[8];
 static void cpu_reset(void);
@@ -1464,6 +1655,12 @@ static void cell_turn(int k, int e, int from_midi)
             eng_code_ram = e > 0;
             cpu_reset();
         }
+        return;
+    }
+    if (uw_cell(p)) {                    /* (0.16) the wave editor */
+        ui.touched = k;
+        ui.touched_at = plat_ms();
+        uw_turn(p, e);
         return;
     }
     if (p < 0)
@@ -1708,6 +1905,10 @@ static void lk_screen(void)
             lk_text(k, 0, "LOAD");
             int_text((int32_t)plat_cpu_pct(), t);
             text_cat(t, "%");
+            lk_text(k, 1, t);
+        } else if (uw_cell(p)) {
+            lk_text(k, 0, uw_name(p));
+            uw_value(p, t);
             lk_text(k, 1, t);
         } else if (p < 0) {
             lk_text(k, 0, pg->title);
@@ -2166,7 +2367,7 @@ static void pic_osc(int o, uint16_t c)   /* the table's frames in a stack, the o
     int mode = weft_p[o ? P_M2_MODE : P_M1_MODE];
     float amt = (float)weft_p[o ? P_M2_AMT : P_M1_AMT] / 127.0f;
     float pos = sounding() ? weft_view.pos[o] : (float)weft_p[base + 1] / 127.0f;
-    if (t >= ENG_FM) {                   /* (0.12) an engine: its own picture */
+    if (t >= ENG_FM && t < ENG_U1) {     /* (0.12) an engine: its own picture */
         pic_engine(o, t, pos, c);
         cv_text(8, 4, &FONT_XS, eng_table_name(t), C_WHITE);
         if (mode)
@@ -2827,6 +3028,7 @@ static void draw_picture(void)
     case PIC_LFO: pic_lfo(pg->inst, c); break;
     case PIC_ARP: pic_arp(c); break;
     case PIC_SCALE: pic_scale(c); break;
+    case PIC_WAVE: pic_wave(pg->inst, c); break;
     case PIC_FX: bars(pg->p, 4, c); break;
     case PIC_VOICE: pic_voice(c); break;
     case PIC_MTX: pic_matrix(pg->inst, c); break;
@@ -2862,6 +3064,16 @@ static void draw_grid(void)              /* the page's eight values, as the enco
             text_cat(t, "%");
             cv_text(x + 5, y + 6, &FONT_XS, "LOAD", lit ? C_BLACK : C_GRAY);
             cv_text(x + 5, y + 24, &FONT_S, t, C_WHITE);
+            continue;
+        }
+        if (uw_cell(p)) {                /* (0.16) the wave editor's */
+            int bar = uw_value(p, t);
+            cv_text(x + 5, y + 6, &FONT_XS, uw_name(p), lit ? C_BLACK : C_GRAY);
+            cv_text(x + 5, y + 24, text_w(&FONT_S, t) > w - 8 ? &FONT_XS : &FONT_S, t, lit ? C_BLACK : C_WHITE);
+            if (bar >= 0) {
+                cv_rect(x + 5, y + h - 8, w - 22, 3, lit ? C_BLACK : C_LINE);
+                cv_rect(x + 5, y + h - 8, bar * (w - 22) / 127, 3, lit ? C_BLACK : c);
+            }
             continue;
         }
         if (p < 0) {
@@ -2988,6 +3200,7 @@ void app_frame(void)
     input();
     ann_tick(now);
     cpu_tick(now);
+    uw_tick(now);
     if (intro_frame(now))
         return;
     if (plat_battery() != batt_shown)
@@ -3033,6 +3246,7 @@ void app_frame(void)
         int live = pic == PIC_LFO || pic == PIC_VOICE || pic == PIC_ARP
                    || ((pic == PIC_OSC || pic == PIC_ENV) && sounding())
                    || (pic == PIC_OSC && weft_p[PAGES[ui.page].inst ? P_O2_TABLE : P_O1_TABLE] >= ENG_FM
+                       && weft_p[PAGES[ui.page].inst ? P_O2_TABLE : P_O1_TABLE] < ENG_U1
                        && now - ui.pic_at >= 200u);   /* (an engine's picture, quiet: slower) */
         if (live && now - ui.pic_at >= 50u)
             ui.redraw |= 2 | (pic == PIC_VOICE ? 4 : 0);
@@ -3081,6 +3295,8 @@ int app_expect(const char *what, int *got)
         *got = weft_view.arp_step;
     else if (!strcmp(what, "lights"))
         *got = ui.lights_page;
+    else if (what[0] == 'u' && what[1] == 'w' && what[2] >= '1' && what[2] <= '4' && (what[3] == 'a' || what[3] == 'b'))
+        *got = eng_uw[what[2] - '1'][what[3] == 'b'][((what[4] - '0') * 10 + (what[5] - '0') - 1) & (UW_H - 1)];   /* (0.16) uw1a01 */
     else if ((p = param_named(what)) >= 0 && p < NPARAM)
         *got = weft_p[p];
     else

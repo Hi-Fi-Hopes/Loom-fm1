@@ -59,6 +59,10 @@ const char *eng_table_name(int t)
     case ENG_VOX: return "FORMANT";
     case ENG_KIT: return "DRUM KIT";
     case ENG_WIND: return "WIND";
+    case ENG_U1: return "USER 1";
+    case ENG_U2: return "USER 2";
+    case ENG_U3: return "USER 3";
+    case ENG_U4: return "USER 4";
     default: return WT_NAME[t];
     }
 }
@@ -231,6 +235,81 @@ static inline float wt_read(int t, int m, float pos, float ph)
     a = (float)fr[f0][i0] + (float)(fr[f0][i1] - fr[f0][i0]) * u;
     b = (float)fr[f1][i0] + (float)(fr[f1][i1] - fr[f1][i0]) * u;
     return (a + (b - a) * fu) * (1.0f / 32768.0f);
+}
+
+/* (0.16) the user waves: each two frames of the packed layout (six band limits), drawn from their harmonics */
+uint8_t eng_uw[NUSERW][2][UW_H];
+/* sixteen harmonics fit the top three band limits alike: those share one 256-point cycle; then 64, 32, 16 points */
+#define UW_LEN 368
+static const uint16_t UW_OFF[WT_MIPS] = {0, 0, 0, 256, 320, 352};
+static const uint8_t UW_SHIFT[WT_MIPS] = {8, 8, 8, 6, 5, 4};
+static int16_t uw_tab[NUSERW][2][UW_LEN] PLAT_POOL;
+static inline float uw_read(int u, int m, float pos, float ph)
+{
+    const int16_t *f0 = uw_tab[u][0], *f1 = uw_tab[u][1];
+    int sh = UW_SHIFT[m], n = 1 << sh, off = UW_OFF[m], i0, i1;
+    float x = ph * (float)n, u2, a, b;
+    i0 = (int)x;
+    u2 = x - (float)i0;
+    i0 &= n - 1;
+    i1 = ((i0 + 1) & (n - 1)) + off;
+    i0 += off;
+    a = (float)f0[i0] + (float)(f0[i1] - f0[i0]) * u2;
+    b = (float)f1[i0] + (float)(f1[i1] - f1[i0]) * u2;
+    return (a + (b - a) * pos) * (1.0f / 32768.0f);
+}
+static float uw_sample(int u, int f, int i, int n, int top)   /* a user wave's frame at sample i of n */
+{
+    float v = 0.0f;
+    int h;
+    for (h = 1; h <= UW_H && h <= top; h++)
+        if (eng_uw[u][f][h - 1])
+            v += (float)eng_uw[u][f][h - 1] * tsin_p((float)(h * i % n) / (float)n);
+    return v;
+}
+void eng_uw_build(int u)                 /* the wave's table from its harmonics; each frame to the same peak */
+{
+    int f, m, i;
+    if (u < 0 || u >= NUSERW)
+        return;
+    for (f = 0; f < 2; f++) {
+        float pk = 0.0f, g;
+        for (i = 0; i < 256; i++) {      /* the fullest band's peak sets the frame's level */
+            float v = fm_fabsf(uw_sample(u, f, i, 256, UW_H));
+            pk = v > pk ? v : pk;
+        }
+        g = pk > 0.0f ? 29000.0f / pk : 0.0f;
+        for (m = 2; m < WT_MIPS; m++) {  /* (0 and 1 are 2's) */
+            int n = 1 << UW_SHIFT[m], top = WT_MIP_H[m] < n / 2 - 1 ? WT_MIP_H[m] : n / 2 - 1;
+            for (i = 0; i < n; i++)
+                uw_tab[u][f][UW_OFF[m] + i] = (int16_t)(uw_sample(u, f, i, n, top) * g);
+        }
+    }
+}
+void eng_uw_grab(int u, int f, int table, float pos)   /* the harmonics' levels of a table's frame (its fullest band) */
+{
+    const int16_t(*fr)[WTP_LEN];
+    float fp = fm_clampf(pos, 0.0f, 1.0f) * (float)(WT_FRAMES - 1), mag[UW_H], top = 0.0f;
+    int f0 = (int)fp, h, i;
+    if (u < 0 || u >= NUSERW || table < 0 || table >= WEFT_TABLES)
+        return;
+    fr = WTP[table];
+    if (f0 > WT_FRAMES - 2)
+        f0 = WT_FRAMES - 2;
+    for (h = 1; h <= UW_H; h++) {        /* a DFT bin per harmonic, over mip 0's 256 samples */
+        float re = 0.0f, im = 0.0f, fu = fp - (float)f0;
+        for (i = 0; i < 256; i++) {
+            float x = (float)fr[f0][i] + (float)(fr[f0 + 1][i] - fr[f0][i]) * fu;
+            float t = (float)(h * i % 256) * (1.0f / 256.0f);
+            re += x * tsin_p(t + 0.25f);
+            im += x * tsin_p(t);
+        }
+        mag[h - 1] = fm_sqrtf(re * re + im * im);
+        if (mag[h - 1] > top)
+            top = mag[h - 1];
+    }
+    for (h = 0; h < UW_H; h++)
+        eng_uw[u][f][h] = top > 0.0f ? (uint8_t)(mag[h] * 127.0f / top + 0.5f) : 0;
 }
 
 /* the mutator: the phase bent before the table is read (FOLD bends the sample after) */
@@ -493,6 +572,8 @@ void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o)
         float fm = mode == MUT_FM ? fm_sinf(6.2831853f * ph) : 0.0f, s;
         if (t == ENG_KIT) {              /* a hit: a falling sine, dying away */
             s = fm_sinf(6.2831853f * (ph * 3.0f + (1.0f - fm_exp2f(-ph * 6.0f)) * 1.5f)) * fm_exp2f(-ph * 4.0f);
+        } else if (t >= ENG_U1) {        /* (0.16) a user wave: as a wavetable */
+            s = uw_read(t - ENG_U1, 0, pos, mutate(ph, mode, amt, fm));
         } else if (t >= ENG_SAW) {       /* one cycle of it, run (the supersaw's saws in step) */
             static misc_t st;
             misc_c c;
@@ -1621,6 +1702,17 @@ void eng_init(void)
 {
     int i, e;
     ts_init();
+    {                                    /* (0.16) the user waves' start (a saved set replaces them: eng_uw_build again) */
+        int u, h;
+        for (u = 0; u < NUSERW; u++)
+            for (h = 0; h < UW_H; h++) {
+                eng_uw[u][0][h] = (uint8_t)(u == 0 ? 127 / (h + 1) : u == 1 ? ((h & 1) ? 0 : 127 / (h + 1))
+                                            : u == 2 ? (h < 4 ? 127 >> h : 0) : (h == 0 ? 127 : 0));
+                eng_uw[u][1][h] = (uint8_t)(h == 0 ? 127 : h == 2 * u + 2 ? 90 : 0);
+            }
+        for (u = 0; u < NUSERW; u++)
+            eng_uw_build(u);
+    }
     for (i = 0; i < NVOICE; i++) {
         vc[i].note = -1;
         for (e = 0; e < NENV; e++)
@@ -1818,7 +1910,7 @@ static void voice_sub(int v, const eb_t *g, int32_t *lr, uint32_t j, uint32_t m,
             }
         } else if (t == ENG_KIT) {
             kit_prep(&x->kt[o], pp, ep);
-        } else if (t >= ENG_SAW) {
+        } else if (t >= ENG_SAW && t < ENG_U1) {
             misc_coefs(&mc[o], &x->ms[o], t, pp, ep, hz);
         } else if (t == ENG_RESO) {
             reso_coefs(&rc[o], hz, pp, ep[0], ep[2]);
@@ -1899,8 +1991,8 @@ static void voice_sub(int v, const eb_t *g, int32_t *lr, uint32_t j, uint32_t m,
             vb.eo1[0] = eo[0][1]; vb.eo1[1] = eo[1][1];
             if (t1 == ENG_RESO) vb.rc[0] = rc[0];
             if (t2 == ENG_RESO) vb.rc[1] = rc[1];
-            if (t1 >= ENG_SAW && t1 != ENG_KIT) vb.mc[0] = mc[0];
-            if (t2 >= ENG_SAW && t2 != ENG_KIT) vb.mc[1] = mc[1];
+            if (t1 >= ENG_SAW && t1 != ENG_KIT && t1 < ENG_U1) vb.mc[0] = mc[0];
+            if (t2 >= ENG_SAW && t2 != ENG_KIT && t2 < ENG_U1) vb.mc[1] = mc[1];
             (eng_code_ram ? PLAT_FAR(voice_block_r) : voice_block_f)(&vb, x, lr, j, m);
         }
     }

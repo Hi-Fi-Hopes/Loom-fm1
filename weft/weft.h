@@ -7,7 +7,15 @@
 #define WEFT_SR 44100.0f
 #define WEFT_TABLES 16           /* Loom's wavetables (../wavetables.h, tools/gen_tables.py) */
 /* (0.9) engines: the oscillators' TABLE goes on past the wavetables */
-enum { ENG_FM = WEFT_TABLES, ENG_PLUCK, ENG_RESO, ENG_SAW, ENG_PD, ENG_CHIP, ENG_CHORD, ENG_EP, ENG_ADD, ENG_VOX, ENG_KIT, ENG_WIND, NOSCT };
+enum { ENG_FM = WEFT_TABLES, ENG_PLUCK, ENG_RESO, ENG_SAW, ENG_PD, ENG_CHIP, ENG_CHORD, ENG_EP, ENG_ADD, ENG_VOX, ENG_KIT, ENG_WIND,
+       ENG_U1, ENG_U2, ENG_U3, ENG_U4, NOSCT };   /* (0.16) USER 1-4: the player's own wavetables (eng_uw) */
+#define NUSERW 4                         /* (0.16) user waves */
+#define UW_H 16                          /* their harmonics */
+/* each user wave: two frames (A at POSITION 0, B at 127), each harmonic's level 0..127; the UI edits, then calls
+ * eng_uw_build(u) to draw the wave's table (in the pool, read like a wavetable) */
+extern uint8_t eng_uw[NUSERW][2][UW_H];
+void eng_uw_build(int u);
+void eng_uw_grab(int u, int f, int table, float pos);   /* a factory table's frame at pos, into user wave u frame f */
 enum { NDRUM = 24 };
 const char *eng_drum_name(int d);
 float eng_res_ratio(float pos, int k);
