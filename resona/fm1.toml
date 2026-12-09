@@ -9,6 +9,7 @@ usb_manufacturer = "kristaemileelizabeth"
 usb_product = "KRISTAEMILEELIZABETH FM-1"
 o2 = ["engine.c"]              # the engine at -O2
 emu = ["midi"]                 # the browser emulator: Web MIDI in and out, so a Launchkey can drive it
+font_full = ["M", "L"]         # lower case in the big faces too (the garden look: every word on the screen lower case)
 words = "words.tsv"
 tagline = "a physical-modelling synth"
 repo = "https://github.com/Hi-Fi-Hopes/loom-fm1"

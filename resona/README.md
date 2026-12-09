@@ -30,6 +30,12 @@ VOICE pad four times; set KEYS CH to OMNI to play from any channel). Custom mode
 Pads: EXCITER, OBJ A (twice: OBJECT A 2), OBJ B, COUPLE (twice: SYMPATHY), MIXER, FILTER, AMP, ARP / ENV, LFO,
 MATRIX, MACROS, FX, VOICE, PAGE <, PAGE >.
 
+## Look
+
+A garden at dusk: a plum ground, flower colours for the modules, rounded tags and boxes, a vine under the header, a
+flower bud at the tip of each value, every word in lower case (fm1.toml font_full gives M and L lower case). The intro
+grows a hill, stems and flowers, a butterfly, then drops the name in a letter at a time.
+
 ## Lights
 
 VISUALS page (VOICE pad twice): LIGHTS picks a light show for the Launchkey's pads and the FM-1's keys (OFF, CHASE,

@@ -25,7 +25,7 @@
  * 52..59), the other channels the keys, program change 0..63 the factory presets. */
 #include "fastmath.h"
 #include "resona.h"
-#define WEFT_VERSION "0.1"
+#define WEFT_VERSION "0.2"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -193,13 +193,103 @@ static const char *const DT_NAME[NDLY_DIV] = {"1/16", "1/8T", "1/8", "1/8D", "1/
 /* the families' colours (the pads' too): oscillators, shaping and voice, filter and amp, modulators, matrix and
  * macros, effects and arp */
 enum { FAM_OSC, FAM_SHAPE, FAM_FILT, FAM_MOD, FAM_MTX, FAM_FX, FAM_PAGE, NFAM };
-static const uint16_t FAM_COL[NFAM] = {RGB(255, 50, 170), RGB(180, 80, 255), RGB(255, 140, 0), RGB(110, 255, 40),
-                                       RGB(255, 230, 0), RGB(0, 225, 255), RGB(235, 235, 235)};
-static const uint16_t FAM_DIM[NFAM] = {RGB(95, 18, 62), RGB(64, 28, 95), RGB(95, 50, 0), RGB(40, 95, 14),
-                                       RGB(95, 85, 0), RGB(0, 82, 95), RGB(70, 70, 70)};
+static const uint16_t FAM_COL[NFAM] = {RGB(255, 95, 160), RGB(190, 130, 255), RGB(255, 170, 40), RGB(120, 220, 90),
+                                       RGB(255, 225, 70), RGB(110, 200, 255), RGB(255, 225, 240)};   /* rose, lilac,
+                                        * marigold, leaf, buttercup, forget-me-not, petal white */
+static const uint16_t FAM_DIM[NFAM] = {RGB(96, 36, 74), RGB(78, 50, 104), RGB(96, 60, 36), RGB(54, 84, 50),
+                                       RGB(96, 84, 44), RGB(48, 76, 102), RGB(92, 80, 94)};
 /* the Launchkey's palette, bright / dim (the custom mode's file: docs/launchkey/module-map.json) */
 static const uint8_t FAM_PAD[NFAM][2] = {{57, 59}, {53, 55}, {9, 11}, {17, 19}, {13, 15}, {37, 39}, {3, 1}};
 static const char *const LT_NAME[NLT] = {"OFF", "CHASE", "MARQUEE", "SLOTS", "JACKPOT", "RAINBOW", "SPARKLE", "PULSE"};
+/* ------------------------------------------------------------ the garden --- */
+/* kristaemileelizabeth's look: a garden at dusk. A plum ground, flower colours for the modules, rounded petals for
+ * the boxes, a vine under the header, a bud at the tip of each value, and every word on the screen in lower case
+ * (the faces that have it: fm1.toml font_full gives M and L theirs). */
+#define C_BG RGB(34, 16, 38)              /* the ground: plum at dusk */
+#define C_LEAF RGB(110, 200, 90)
+#define C_LEAF_DIM RGB(50, 96, 48)
+#define C_SUN RGB(255, 214, 60)            /* flower hearts */
+static const uint16_t BLOOM[6] = {RGB(255, 95, 160), RGB(190, 130, 255), RGB(255, 170, 40), RGB(110, 200, 255),
+                                  RGB(255, 225, 70), RGB(255, 150, 200)};
+
+static const char *lc_s(const felucca_font_t *f, const char *s, char *b)   /* s in lower case, if f has it */
+{
+    int i;
+    if (f->last < 'z')
+        return s;
+    for (i = 0; s[i] && i < 47; i++)
+        b[i] = s[i] >= 'A' && s[i] <= 'Z' ? (char)(s[i] + 32) : s[i];
+    b[i] = 0;
+    return b;
+}
+static int32_t lc_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c)
+{
+    char b[48];
+    return cv_text(x, y, f, lc_s(f, s, b), c);
+}
+static int32_t lc_w(const felucca_font_t *f, const char *s)
+{
+    char b[48];
+    return text_w(f, lc_s(f, s, b));
+}
+#define cv_text lc_text                  /* (every word this file draws) */
+#define text_w lc_w
+
+static void cv_oval(int32_t x, int32_t y, int32_t rx, int32_t ry, uint16_t c)   /* a filled ellipse */
+{
+    int32_t dy;
+    if (rx < 1 || ry < 1) {
+        if (rx >= 0 && ry >= 0)
+            cv_rect(x, y, 1, 1, c);
+        return;
+    }
+    for (dy = -ry; dy <= ry; dy++) {
+        float q = (float)dy / (float)ry;
+        int32_t h = (int32_t)((float)rx * fm_sqrtf(fm_maxf(0.0f, 1.0f - q * q)) + 0.5f);
+        cv_rect(x - h, y + dy, 2 * h + 1, 1, c);
+    }
+}
+static void cv_disc(int32_t x, int32_t y, int32_t r, uint16_t c) { cv_oval(x, y, r, r, c); }
+static void cv_rrect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint16_t c)   /* rounded corners */
+{
+    int32_t i;
+    if (r * 2 > h)
+        r = h / 2;
+    if (r * 2 > w)
+        r = w / 2;
+    cv_rect(x, y + r, w, h - 2 * r, c);
+    for (i = 0; i < r; i++) {
+        float d = (float)(r - i) - 0.5f;
+        int32_t in = r - (int32_t)(fm_sqrtf(fm_maxf(0.0f, (float)(r * r) - d * d)) + 0.5f);
+        cv_rect(x + in, y + i, w - 2 * in, 1, c);
+        cv_rect(x + in, y + h - 1 - i, w - 2 * in, 1, c);
+    }
+}
+/* a flower: n petals round a heart, turned by rot (radians), r its radius */
+static void flower(int32_t x, int32_t y, float r, int n, float rot, uint16_t petal, uint16_t heart)
+{
+    int i;
+    if (r < 1.0f)
+        return;
+    for (i = 0; i < n; i++) {
+        float a = rot + (float)i * 6.2831853f / (float)n;
+        cv_disc(x + (int32_t)(fm_cosf(a) * r * 0.58f), y + (int32_t)(fm_sinf(a) * r * 0.58f), (int32_t)(r * 0.46f + 0.5f),
+                petal);
+    }
+    cv_disc(x, y, (int32_t)(r * 0.32f + 0.5f), heart);
+}
+static void vine(int32_t x0, int32_t x1, int32_t y, float ph, uint16_t c)   /* a wavy stem with leaves along it */
+{
+    int32_t x, py = y;
+    for (x = x0; x <= x1; x += 2) {
+        int32_t yy = y + (int32_t)(1.6f * fm_sinf((float)x * 0.09f + ph));
+        if (x > x0)
+            cv_line(x - 2, py, x, yy, c);
+        py = yy;
+        if ((x - x0) % 34 == 16)
+            cv_oval(x + 3, yy + ((x / 34) & 1 ? -3 : 3), 3, 1, c);
+    }
+}
 
 #define PX_NONE (-1)
 #define PX_CPU (-2)                      /* VOICE: the audio's load, shown, not set */
@@ -1703,7 +1793,7 @@ static void draw_battery(int32_t x, int32_t y)
     uint16_t c = b == 4 ? RGB(90, 200, 255) : b == 0 ? RGB(255, 70, 60) : b < 0 ? C_DIM : C_GRAY;
     batt_shown = b;
     cv_rect(x, y, 16, 10, c);            /* the case, hollowed, and its nub */
-    cv_rect(x + 1, y + 1, 14, 8, C_BLACK);
+    cv_rect(x + 1, y + 1, 14, 8, C_BG);
     cv_rect(x + 16, y + 3, 2, 4, c);
     if (b == 4) {                        /* USB: full, in the plug's colour */
         cv_rect(x + 2, y + 2, 12, 6, c);
@@ -1721,14 +1811,15 @@ static void draw_header(void)
     const page_t *pg = &PAGES[ui.page];
     int first = -1, count = 0, i;
     uint16_t c = fam_col();
-    cv_begin(240, HEAD_H, C_BLACK);
+    cv_begin(240, HEAD_H, C_BG);
     if (plat_ms() < ui.msg_until) {
         int32_t x = cv_text(8, 6, &FONT_B, ui.msg[0], C_WHITE);
         cv_text(x + 8, 6, &FONT_B, ui.msg[1], c);
     } else {
-        int32_t w = text_w(&FONT_B, pg->title) + 16;
-        cv_rect(0, 0, w, HEAD_H - 2, c);
-        cv_text(8, 6, &FONT_B, pg->title, C_BLACK);
+        int32_t w = text_w(&FONT_B, pg->title) + 32;   /* a petal-round tag, a little flower on it */
+        cv_rrect(0, 0, w, HEAD_H - 4, 9, c);
+        flower(12, 13, 9.0f, 5, (float)(ui.page) * 0.7f, RGB(255, 244, 250), C_SUN);
+        cv_text(24, 5, &FONT_B, pg->title, C_BG);
         for (i = 0; i < NPAGE; i++)
             if (PAGES[i].pad == pg->pad) {
                 if (first < 0)
@@ -1752,7 +1843,7 @@ static void draw_header(void)
         cv_text(210 - text_w(&FONT_XS, t), 10, &FONT_XS, t, C_GRAY);
     }
     draw_battery(217, 10);
-    cv_rect(0, HEAD_H - 1, 240, 1, C_LINE);
+    vine(0, 239, HEAD_H - 2, (float)ui.page, C_LEAF_DIM);
     cv_blit(0, 0);
 }
 
@@ -2055,7 +2146,7 @@ static void pic_scale(uint16_t c)
     }
     for (i = 0; i < 5; i++) {            /* the black keys */
         int pc = (BK[i] - root + 12) % 12, in = m >> pc & 1u;
-        cv_rect(8 + BX[i] * 32 - 10, 26, 18, 30, C_BLACK);
+        cv_rect(8 + BX[i] * 32 - 10, 26, 18, 30, C_BG);
         cv_rect(8 + BX[i] * 32 - 8, 26, 14, 28, !in ? RGB(40, 40, 40) : pc == 0 ? C_WHITE : c);
     }
 }
@@ -2127,7 +2218,7 @@ static void pic_voice(uint16_t c)
     int v, nv = eng_voices(), lim = weft_p[P_V_VOICES];
     uint32_t cpu = plat_cpu_pct();
     for (v = 0; v < NVOICE; v++)
-        cv_rect(8 + v * 18, 10, 14, 14, v < nv ? c : v < lim ? C_LINE : C_BLACK);
+        cv_rect(8 + v * 18, 10, 14, 14, v < nv ? c : v < lim ? C_LINE : C_BG);
     if (weft_view.cap < lim || plat_xruns()) {   /* (0.13.4) the notes this sound can hold on this processor;
                                                   * (0.15.4) and blocks that came too late (crackles) since start */
         char lt[32] = "LIMIT ";
@@ -2195,8 +2286,9 @@ static void draw_popup(uint16_t c)       /* the value being turned, big */
     if (w > 236)
         w = 236;
     x = (240 - w) / 2;
-    cv_rect(x - 2, 8, w + 4, 66, c);
-    cv_rect(x, 10, w, 62, C_BLACK);
+    cv_rrect(x - 2, 8, w + 4, 66, 12, c);
+    cv_rrect(x, 10, w, 62, 10, C_BG);
+    flower(x + w - 6, 14, 12.0f, 5, 0.4f, c, C_SUN);
     cv_text(x + 12, 14, &FONT_S, pname(ui.pop_p), C_GRAY);
     cv_text(x + 12, 32, &FONT_L, t, C_WHITE);
 }
@@ -2391,7 +2483,7 @@ static void vis_band(int32_t y0)         /* rows y0 .. y0+VIS_BAND-1 of the visu
 {
     float g = 0.3f + 3.0f * u7(weft_p[P_VIS_GAIN]);
     int32_t cy = VIS_H / 2, i;
-    cv_begin(240, VIS_BAND, C_BLACK);
+    cv_begin(240, VIS_BAND, C_BG);
     switch (weft_p[P_VIS_MODE]) {
     case VIS_SCOPE: {                    /* the wave, steadied on a rising zero, and its last three traces fading */
         uint32_t trig = vis_trig, k;
@@ -2508,7 +2600,7 @@ static void draw_picture(void)
 {
     const page_t *pg = &PAGES[ui.page];
     uint16_t c = fam_col();
-    cv_begin(240, PIC_H, C_BLACK);
+    cv_begin(240, PIC_H, C_BG);
     switch (pg->pic) {
     case PIC_EXC: pic_exciter(c); break;
     case PIC_OBJA: pic_obja(c); break;
@@ -2542,23 +2634,23 @@ static void draw_grid(void)              /* the page's eight values, as the enco
     uint16_t c = fam_col(), dim = FAM_DIM[pg->fam];
     int k, lit_ok = ui.touched >= 0 && plat_ms() - ui.touched_at < 600u;
     char t[16], n[4];
-    cv_begin(240, GRID_H, C_BLACK);
+    cv_begin(240, GRID_H, C_BG);
     for (k = 0; k < 8; k++) {
         int p = page_param((int)(pg - PAGES), k), lit = lit_ok && ui.touched == k;
         int32_t x = (k & 3) * 60, y = (k >> 2) * CELL_H, w = 58, h = CELL_H - 4;
-        uint16_t bg = (k >> 2) == ui.row ? dim : C_BLACK;
-        cv_rect(x + 1, y + 2, w, h, lit ? c : bg);
+        uint16_t bg = (k >> 2) == ui.row ? dim : C_BG;
+        cv_rrect(x + 1, y + 2, w, h, 8, lit ? c : bg);
         int_text(k + 1, n);
-        cv_text(x + w - 8, y + h - 14, &FONT_XS, n, lit ? C_BLACK : C_DIM);
+        cv_text(x + w - 8, y + h - 14, &FONT_XS, n, lit ? C_BG : C_DIM);
         if (p == PX_CODE) {
-            cv_text(x + 5, y + 6, &FONT_XS, "CODE", lit ? C_BLACK : C_GRAY);
-            cv_text(x + 5, y + 24, &FONT_S, eng_code_ram ? "RAM" : "FLASH", lit ? C_BLACK : C_WHITE);
+            cv_text(x + 5, y + 6, &FONT_XS, "CODE", lit ? C_BG : C_GRAY);
+            cv_text(x + 5, y + 24, &FONT_S, eng_code_ram ? "RAM" : "FLASH", lit ? C_BG : C_WHITE);
             continue;
         }
         if (p == PX_CPU) {
             int_text((int32_t)plat_cpu_pct(), t);
             text_cat(t, "%");
-            cv_text(x + 5, y + 6, &FONT_XS, "LOAD", lit ? C_BLACK : C_GRAY);
+            cv_text(x + 5, y + 6, &FONT_XS, "LOAD", lit ? C_BG : C_GRAY);
             cv_text(x + 5, y + 24, &FONT_S, t, C_WHITE);
             continue;
         }
@@ -2567,12 +2659,13 @@ static void draw_grid(void)              /* the page's eight values, as the enco
             continue;
         }
         param_text(p, weft_p[p], t, 1);
-        cv_text(x + 5, y + 6, &FONT_XS, pname(p), lit ? C_BLACK : C_GRAY);
-        cv_text(x + 5, y + 24, text_w(&FONT_S, t) > w - 8 ? &FONT_XS : &FONT_S, t, lit ? C_BLACK : C_WHITE);
+        cv_text(x + 5, y + 6, &FONT_XS, pname(p), lit ? C_BG : C_GRAY);
+        cv_text(x + 5, y + 24, text_w(&FONT_S, t) > w - 8 ? &FONT_XS : &FONT_S, t, lit ? C_BG : C_WHITE);
         {                                /* the value as a bar along the foot */
             int32_t bw = (weft_p[p] - PI[p].lo) * (w - 22) / (PI[p].hi - PI[p].lo ? PI[p].hi - PI[p].lo : 1);
-            cv_rect(x + 5, y + h - 8, w - 22, 3, lit ? C_BLACK : C_LINE);
-            cv_rect(x + 5, y + h - 8, bw, 3, lit ? C_BLACK : c);
+            cv_rect(x + 5, y + h - 7, w - 22, 1, lit ? C_BG : C_LINE);   /* a stem, its bud where the value is */
+            cv_rect(x + 5, y + h - 8, bw, 2, lit ? C_BG : C_LEAF);
+            flower(x + 5 + bw, y + h - 7, 7.0f, 5, (float)weft_p[p] * 0.05f, lit ? C_BG : c, lit ? c : C_SUN);
         }
     }
     cv_blit(0, GRID_Y);
@@ -2582,96 +2675,145 @@ void app_ui_init(void)
 {
     int k;
     touch_on(1);
+    pal[0] = RGB(84, 48, 86);            /* the garden's rules, empty things, labels, then the bright two */
+    pal[1] = RGB(140, 100, 146);
+    pal[2] = RGB(236, 196, 228);
+    pal[3] = RGB(255, 170, 205);
+    pal[4] = RGB(255, 226, 242);
     for (k = 0; k < NKEYS; k++)
         ui.key_note[k] = -1;
-    lcd_fill(0, 0, 240, 240, C_BLACK);
+    lcd_fill(0, 0, 240, 240, C_BG);
     ui.redraw = 7;
 }
 
-/* the start, about seven seconds (a key, button or pad skips it):
- *   0.0  eight threads in the modules' colours weave in from the left and draw together
- *   1.6  the sixteen module pads light up, two rows of eight, as on the controller
- *   3.0  the name comes up a letter at a time, each in its module's colour, then white
- *   4.6  what it is and its version; the pads chase, the threads pulse
- *   6.2  everything fades to black */
+/* the start, about seven seconds (a key, button or pad skips it): the garden wakes
+ *   0.0  dusk: a hill rises, fireflies drift
+ *   0.4  seven stems grow and sway, two leaves each
+ *   1.5  the flowers open on them, one after another, with a little bounce, and keep turning
+ *   2.4  a butterfly comes in and flutters about
+ *   3.0  the name drops in a letter at a time, each letter a flower's colour, bouncing as it lands
+ *   4.6  what it is and its version; petals start to fall
+ *   6.2  the garden fades into the ground */
 #define INTRO_MS 7000u
+#define C_HILL RGB(40, 92, 52)
 static uint32_t intro_at;
 static uint8_t intro_done;
-static uint16_t intro_fade(uint16_t c, float f)   /* c toward black by f (1: as it is) */
+static uint16_t intro_mix(uint16_t c, uint16_t to, float f)   /* c toward `to` by 1 - f (f 1: c as it is) */
 {
-    int r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+    int r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31, r2 = (to >> 11) & 31, g2 = (to >> 5) & 63, b2 = to & 31;
     f = fm_clampf(f, 0.0f, 1.0f);
-    return (uint16_t)(((int)((float)r * f) << 11) | ((int)((float)g * f) << 5) | (int)((float)b * f));
+    r = r2 + (int)((float)(r - r2) * f);
+    g = g2 + (int)((float)(g - g2) * f);
+    b = b2 + (int)((float)(b - b2) * f);
+    return (uint16_t)(r << 11 | g << 5 | b);
 }
+static float ease_pop(float u)           /* 0 .. 1 with a springy overshoot */
+{
+    if (u <= 0.0f)
+        return 0.0f;
+    if (u >= 1.0f)
+        return 1.0f;
+    return 1.0f - fm_expf(-6.0f * u) * fm_cosf(9.0f * u);
+}
+static float hash1(uint32_t i)           /* 0..1, the same each time for i */
+{
+    i ^= i >> 15;
+    i *= 0x2C1B3C6Du;
+    i ^= i >> 12;
+    i *= 0x297A2D39u;
+    i ^= i >> 15;
+    return (float)(i & 0xFFFFu) * (1.0f / 65535.0f);
+}
+static const char NAME_LC[] = "kristaemileelizabeth";
 static void intro_band(int32_t y0, uint32_t ms)
 {
     float t = (float)ms * 0.001f, fade = t > 6.2f ? 1.0f - (t - 6.2f) / 0.8f : 1.0f;
-    float gather = fm_clampf((t - 0.5f) / 1.4f, 0.0f, 1.0f), pulse = t > 4.6f ? 0.5f + 0.5f * fm_sinf(t * 7.0f) : 0.0f;
-    int k, th;
-    cv_begin(240, 120, C_BLACK);
-    for (th = 0; th < 8; th++) {         /* the threads: wide and apart, then together into one braid under the pads */
-        float amp = 60.0f * (1.0f - gather) + 7.0f + 5.0f * pulse, ph = t * (1.4f + 0.19f * (float)th) + (float)th * 0.8f;
-        float yc = 150.0f + ((float)th - 3.5f) * 22.0f * (1.0f - gather);
-        int32_t x, px = 0, py = 0, reach = (int32_t)(fm_clampf(t / 0.8f, 0.0f, 1.0f) * 240.0f);
-        for (x = 0; x <= reach; x += 4) {
-            int32_t y = (int32_t)(yc + amp * fm_sinf((float)x * 0.026f * (1.0f + 0.1f * (float)th) + ph)) - y0;
-            if (x)
-                cv_line(px, py, x, y, intro_fade(FAM_COL[th % (NFAM - 1)], fade));
-            px = x;
-            py = y;
+    float hill = ease_pop((t - 0.0f) / 1.0f);
+    int k;
+#define F(c) intro_mix((c), C_BG, fade)
+    cv_begin(240, 120, C_BG);
+    for (k = 0; k < 14; k++) {           /* fireflies */
+        float fx = 240.0f * hash1(k * 3u + 1u) + 14.0f * fm_sinf(t * (0.7f + hash1(k)) + (float)k);
+        float fy = 30.0f + 170.0f * hash1(k * 3u + 2u) + 10.0f * fm_sinf(t * 1.1f + (float)k * 2.0f);
+        float glow = 0.5f + 0.5f * fm_sinf(t * 3.0f + (float)k * 1.7f);
+        if (t * 3.0f > (float)k * 0.2f)
+            cv_disc((int32_t)fx, (int32_t)fy - y0, glow > 0.6f ? 1 : 0, F(intro_mix(C_SUN, C_BG, glow)));
+    }
+    {                                    /* the hill, a soft curve along the foot */
+        int32_t x;
+        for (x = 0; x < 240; x += 2) {
+            float top = 226.0f - 16.0f * hill * (0.6f + 0.4f * fm_sinf((float)x * 0.018f + 0.6f)) + (1.0f - hill) * 20.0f;
+            cv_rect(x, (int32_t)top - y0, 2, 240, F(C_HILL));
         }
     }
-    for (k = 0; k < NPAD; k++) {         /* the pads: in, left to right; later a light runs round them */
-        int col = k % 8, row = k / 8, f = PAD_FAM[k];
-        float on = t - 1.6f - 0.07f * (float)(col + row * 8);
-        int32_t x = 17 + col * 26, y = 26 + row * 28 - y0;
-        int lit = t > 4.6f && (int)((t - 4.6f) * 14.0f) % NPAD == (row ? 15 - col : col);
-        if (on <= 0.0f)
+    for (k = 0; k < 7; k++) {            /* stems, leaves, then the flowers on them */
+        float grow = fm_clampf((t - 0.4f - 0.12f * (float)k) / 1.1f, 0.0f, 1.0f);
+        float bx = 22.0f + (float)k * 32.7f, base = 222.0f, top = 128.0f + 26.0f * hash1(k + 40u);
+        float sway = 5.0f * fm_sinf(t * 1.3f + (float)k), len = (base - top) * grow;
+        float hx = bx + sway * grow, hy = base - len;
+        int s;
+        uint16_t bloom = BLOOM[k % 6];
+        if (grow <= 0.0f)
             continue;
-        if (t < 2.4f + 0.12f * (float)col)   /* the reels spin, then stop a column at a time */
-            cv_rect(x, y, 24, 24, intro_fade(hue_rgb((float)((ms / 60u * 7u + (uint32_t)k * 5u) % 12u) / 12.0f, 1.0f), fade));
-        else
-            cv_rect(x, y, 24, 24, intro_fade(lit ? C_WHITE : FAM_COL[f], fade));
-    }
-    if (t > 3.0f && y0 == 120) {         /* the name, a letter at a time, on two lines, in a running rainbow */
-        static const char *const LINE[2] = {"KRISTA EMILEE", "ELIZABETH"};
-        int n = (int)((t - 3.0f) / 0.08f) + 1, i, ln, at = 0;
-        for (ln = 0; ln < 2; ln++) {
-            const char *s = LINE[ln];
-            int32_t x = 120 - text_w(&FONT_L, s) / 2, y = 162 + ln * 30 - y0;
-            for (i = 0; s[i] && at < n; i++, at++) {
-                char ch[2] = {s[i], 0};
-                float age = t - 3.0f - 0.08f * (float)at;
-                uint16_t c = age < 0.12f ? C_WHITE : hue_rgb((float)at * 0.06f - t * 0.35f, 1.0f);
-                cv_text(x, y, &FONT_L, ch, intro_fade(c, fade));
-                x += text_w(&FONT_L, ch);
-            }
+        for (s = 0; s < 10; s++) {       /* the stem, bending with the sway */
+            float u0 = (float)s / 10.0f, u1 = (float)(s + 1) / 10.0f;
+            cv_line((int32_t)(bx + sway * grow * u0 * u0), (int32_t)(base - len * u0) - y0,
+                    (int32_t)(bx + sway * grow * u1 * u1), (int32_t)(base - len * u1) - y0, F(C_LEAF));
         }
-        if (t > 4.6f)
-            cv_text(120 - text_w(&FONT_XS, APP_TAGLINE) / 2, 228 - y0, &FONT_XS, APP_TAGLINE, intro_fade(C_GRAY, fade));
+        if (grow > 0.5f) {               /* two leaves */
+            float lg = fm_clampf((grow - 0.5f) * 3.0f, 0.0f, 1.0f);
+            int32_t ly = (int32_t)(base - len * 0.35f) - y0, ly2 = (int32_t)(base - len * 0.55f) - y0;
+            int32_t lx = (int32_t)(bx + sway * grow * 0.12f), lx2 = (int32_t)(bx + sway * grow * 0.3f);
+            cv_oval(lx + (int32_t)(5.0f * lg), ly - 1, (int32_t)(5.0f * lg), (int32_t)(2.0f * lg + 0.5f), F(C_LEAF));
+            cv_oval(lx + (int32_t)(8.0f * lg), ly - 2, (int32_t)(2.0f * lg), (int32_t)(1.0f * lg + 0.5f), F(C_LEAF));
+            cv_oval(lx2 - (int32_t)(5.0f * lg), ly2 - 1, (int32_t)(5.0f * lg), (int32_t)(2.0f * lg + 0.5f), F(C_LEAF));
+            cv_oval(lx2 - (int32_t)(8.0f * lg), ly2 - 2, (int32_t)(2.0f * lg), (int32_t)(1.0f * lg + 0.5f), F(C_LEAF));
+        }
+        {                                /* the bloom */
+            float open = ease_pop((t - 1.5f - 0.16f * (float)k) / 0.7f);
+            float r = (11.0f + 4.0f * hash1(k + 9u)) * open;
+            if (open > 0.0f)
+                flower((int32_t)hx, (int32_t)hy - y0, r, 5 + (int)(k % 3), t * (k & 1 ? 0.6f : -0.5f) + (float)k,
+                       F(bloom), F(k % 2 ? C_SUN : RGB(255, 240, 250)));
+        }
     }
-    if (t > 5.0f && y0 == 0)             /* the version, top right */
-        cv_text(232 - text_w(&FONT_XS, WEFT_VERSION), 6, &FONT_XS, WEFT_VERSION, intro_fade(C_DIM, fade));
-}
-void app_splash(void)                    /* the boot screen: the name on two lines in a rainbow, on black */
-{
-    static const char *const LINE[2] = {"KRISTA EMILEE", "ELIZABETH"};
-    int ln, at = 0;
-    cv_begin(240, 120, C_BLACK);
-    cv_blit(0, 0);
-    cv_blit(0, 120);
-    cv_begin(240, 80, C_BLACK);
-    for (ln = 0; ln < 2; ln++) {
-        const char *s = LINE[ln];
-        int32_t x = 120 - text_w(&FONT_L, s) / 2;
+    if (t > 2.4f) {                      /* the butterfly: a loop round the garden, wings beating */
+        float u = t - 2.4f, bx = 120.0f + 80.0f * fm_sinf(u * 0.9f), by = 92.0f + 26.0f * fm_sinf(u * 1.8f);
+        float flap = fm_fabsf(fm_sinf(u * 16.0f));
+        int32_t wx = (int32_t)(3.0f + 7.0f * flap), x = (int32_t)bx, y = (int32_t)by - y0;
+        cv_oval(x - wx, y - 3, wx, 6, F(RGB(190, 130, 255)));
+        cv_oval(x + wx, y - 3, wx, 6, F(RGB(190, 130, 255)));
+        cv_oval(x - wx / 2 - 1, y + 4, wx / 2 + 1, 4, F(RGB(255, 150, 200)));
+        cv_oval(x + wx / 2 + 1, y + 4, wx / 2 + 1, 4, F(RGB(255, 150, 200)));
+        cv_rect(x, y - 6, 1, 13, F(RGB(70, 30, 60)));
+    }
+    if (t > 3.0f) {                      /* the name: each letter falls in and bounces */
+        int32_t w = text_w(&FONT_M, NAME_LC), x = 120 - w / 2;
         int i;
-        for (i = 0; s[i]; i++, at++) {
-            char ch[2] = {s[i], 0};
-            cv_text(x, 10 + ln * 30, &FONT_L, ch, hue_rgb((float)at * 0.06f, 1.0f));
-            x += text_w(&FONT_L, ch);
+        for (i = 0; NAME_LC[i]; i++) {
+            char ch[2] = {NAME_LC[i], 0};
+            float u = (t - 3.0f - 0.06f * (float)i) / 0.5f;
+            if (u > 0.0f) {
+                int32_t dy = (int32_t)((1.0f - ease_pop(u)) * -26.0f);
+                cv_text(x, 26 + dy - y0, &FONT_M, ch, F(BLOOM[i % 6]));
+            }
+            x += text_w(&FONT_M, ch);
         }
     }
-    cv_blit(0, 80);
+    if (t > 4.6f) {
+        float a = fm_clampf((t - 4.6f) / 0.5f, 0.0f, 1.0f);
+        cv_text(120 - text_w(&FONT_XS, APP_TAGLINE) / 2, 54 - y0, &FONT_XS, APP_TAGLINE,
+                F(intro_mix(RGB(255, 220, 240), C_BG, a)));
+        cv_text(232 - text_w(&FONT_XS, WEFT_VERSION), 6 - y0, &FONT_XS, WEFT_VERSION, F(intro_mix(C_DIM, C_BG, a)));
+        for (k = 0; k < 18; k++) {       /* petals falling, rocking as they go */
+            float st = 4.6f + 0.08f * (float)k, u = t - st;
+            float px = 240.0f * hash1(k + 90u) + 10.0f * fm_sinf(u * 2.5f + (float)k), py = -6.0f + u * (40.0f + 30.0f * hash1(k + 7u));
+            if (u > 0.0f)
+                cv_oval((int32_t)px, (int32_t)py - y0, 2 + (int32_t)(1.5f * fm_fabsf(fm_sinf(u * 3.0f + (float)k))), 2,
+                        F(BLOOM[k % 6]));
+        }
+    }
+#undef F
 }
 static int intro_frame(uint32_t now)     /* 1 while the intro has the screen */
 {
@@ -2695,6 +2837,25 @@ static int intro_frame(uint32_t now)     /* 1 while the intro has the screen */
     intro_band(120, ms);
     cv_blit(0, 120);
     return 1;
+}
+void app_splash(void)                    /* the boot screen: the name in a row of flower colours, two blooms */
+{
+    int i;
+    int32_t x;
+    cv_begin(240, 120, C_BG);
+    cv_blit(0, 0);
+    cv_blit(0, 120);
+    cv_begin(240, 80, C_BG);
+    x = 120 - text_w(&FONT_M, NAME_LC) / 2;
+    for (i = 0; NAME_LC[i]; i++) {
+        char ch[2] = {NAME_LC[i], 0};
+        x = cv_text(x, 26, &FONT_M, ch, BLOOM[i % 6]);
+    }
+    flower(120, 10, 9.0f, 5, 0.3f, RGB(255, 95, 160), C_SUN);
+    flower(96, 12, 5.0f, 5, 0.0f, RGB(190, 130, 255), C_SUN);
+    flower(144, 12, 5.0f, 6, 0.5f, RGB(110, 200, 255), C_SUN);
+    cv_text(120 - text_w(&FONT_XS, APP_TAGLINE) / 2, 58, &FONT_XS, APP_TAGLINE, RGB(255, 220, 240));
+    cv_blit(0, 80);
 }
 
 void app_frame(void)
