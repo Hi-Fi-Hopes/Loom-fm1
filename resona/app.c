@@ -25,7 +25,7 @@
  * 52..59), the other channels the keys, program change 0..63 the factory presets. */
 #include "fastmath.h"
 #include "resona.h"
-#define WEFT_VERSION "0.2.4"
+#define WEFT_VERSION "0.2.5"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -1022,12 +1022,50 @@ static void sc_reset(void)
         }
 }
 
+/* MIDI clock in (24 a beat): the last 25 ticks' times, on plat_ticks24's clock (24 a microsecond; the host's script
+ * runs on simulated time, so plat_ms there). Their span is one beat. The arp and the delay follow it while it comes;
+ * 500 ms without a tick and the TEMPO setting is back */
+#ifdef PLAT_HOST
+#define MCK_NOW() (plat_ms() * 24000u)
+#define MCK_AT() MCK_NOW()
+#else
+#define MCK_NOW() plat_ticks24()
+#define MCK_AT() plat_midi_in_t24()      /* when the tick landed */
+#endif
+#define MCK_MS 24000u
+#define MCK_N 25u
+static uint32_t mck_t[MCK_N], mck_n, mck_last;
+static void midi_clock_tick(uint32_t now)
+{
+    uint32_t span;
+    if (mck_n && now - mck_last > 500u * MCK_MS)
+        mck_n = 0;                       /* (a new run of clock: start counting again) */
+    mck_t[mck_n % MCK_N] = now;
+    mck_last = now;
+    mck_n++;
+    if (mck_n < MCK_N)
+        return;                          /* (a beat's worth first) */
+    span = now - mck_t[mck_n % MCK_N];
+    if (span >= 200u * MCK_MS && span <= 2000u * MCK_MS) {   /* 30..300 BPM */
+        float bpm = 60000.0f * (float)MCK_MS / (float)span, d = bpm - eng_ext_bpm;
+        if (d > 0.3f || d < -0.3f)       /* (the ticks' small jitter left alone: the delay's time would wobble) */
+            eng_ext_bpm = bpm;
+    }
+}
 static void midi_in(void)                /* the audio interrupt, before the engine */
 {
     uint32_t pkt;
     int port;
+    if (eng_ext_bpm > 0.0f && MCK_NOW() - mck_last > 500u * MCK_MS) {
+        eng_ext_bpm = 0.0f;              /* the clock stopped: the TEMPO setting's again */
+        mck_n = 0;
+    }
     while (plat_midi_in(&pkt, &port)) {
         uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = (pkt >> 24) & 0x7Fu, ty = st & 0xF0u;
+        if (st == 0xF8u) {               /* clock: the arp's and the delay's tempo (any port, any unit) */
+            midi_clock_tick(MCK_AT());
+            continue;
+        }
         if (st == 0xFAu || st == 0xFBu || st == 0xFCu) {   /* start / continue / stop: the arpeggiator */
             mi_arp_on = st != 0xFCu;
             mi_arp_n++;
@@ -2154,7 +2192,7 @@ static void pic_arp(uint16_t c)
     int i, n = eng_held(), st = weft_view.arp_step;
     cv_text(8, 6, &FONT_M, weft_p[P_A_ON] ? "ON" : "OFF", weft_p[P_A_ON] ? c : C_DIM);
     cv_text(70, 10, &FONT_XS, AM_NAME[(uint32_t)weft_p[P_A_MODE] % NAM], C_WHITE);
-    int_text(60 + weft_p[P_A_TEMPO], t);
+    int_text(eng_ext_bpm > 0.0f ? (int32_t)(eng_ext_bpm + 0.5f) : 60 + weft_p[P_A_TEMPO], t);
     text_cat(t, " BPM");
     cv_text(232 - text_w(&FONT_XS, t), 10, &FONT_XS, t, C_GRAY);
     for (i = 0; i < 16; i++)             /* the steps going by */
@@ -2994,6 +3032,8 @@ int app_expect(const char *what, int *got)
     int p;
     if (!strcmp(what, "page"))
         *got = ui.page;
+    else if (!strcmp(what, "bpm"))       /* the tempo the arp and delay run at, rounded */
+        *got = (int)(eng_ext_bpm > 0.0f ? eng_ext_bpm + 0.5f : 60.0f + (float)weft_p[P_A_TEMPO]);
     else if (!strcmp(what, "row"))
         *got = ui.row;
     else if (!strcmp(what, "pk")) {      /* the loudest before the limiter (x1000), then afresh */

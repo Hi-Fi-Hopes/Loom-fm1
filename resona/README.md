@@ -61,3 +61,9 @@ python3 fm1-base/tools/build.py resona --web      # browser emulator (emsdk)
 ```
 
 Settings live at 0xB0000..0xBBFFF, apart from Loom's and Chapmania's, so moving between the three keeps all of them.
+
+## MIDI clock
+
+Incoming MIDI clock (any port; 24 ticks a beat) sets the tempo of the arp and the tempo-synced delay, and the ARP page
+shows it. About 500 ms after the last tick the unit goes back to its own TEMPO setting. Start and stop still turn the
+arp on and off. The arp's steps follow the clock's tempo, not its exact tick positions. Test: `tests/clock.txt`.
