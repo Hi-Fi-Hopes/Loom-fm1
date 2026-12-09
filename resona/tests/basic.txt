@@ -55,6 +55,17 @@ wait 20
 midi 8F 26 00
 wait 50
 expect page 3
+# pads that follow the Launchkey's keys channel (2): their CCs still work as pads (OBJ A, then OBJ B)
+midi B1 25 7F
+wait 20
+midi B1 25 00
+wait 50
+expect page 1
+midi B1 26 7F
+wait 20
+midi B1 26 00
+wait 50
+expect page 3
 # the Launchkey in the other unit's mode (channel 15): this one goes quiet on it, back at the first touch on 16
 expect away 0
 midi BE 24 2D

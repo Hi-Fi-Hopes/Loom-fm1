@@ -25,7 +25,7 @@
  * 52..59), the other channels the keys, program change 0..63 the factory presets. */
 #include "fastmath.h"
 #include "resona.h"
-#define WEFT_VERSION "0.2.3"
+#define WEFT_VERSION "0.2.4"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -1068,6 +1068,13 @@ static void midi_in(void)                /* the audio interrupt, before the engi
         }
         if ((st & 0x0Fu) == MIDI_CTL_CH) {
             midi_ctl(st, d1, d2);
+            continue;
+        }
+        if (ty == 0xB0u && MIDI_KEYS_CH && (st & 0x0Fu) == MIDI_KEYS_CH - 1u
+            && ((d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD) || (d1 >= MI_ENC_CC && d1 < MI_ENC_CC + 8u)
+                || (d1 >= MI_ENC2_CC && d1 < MI_ENC2_CC + 8u))) {
+            midi_ctl(st, d1, d2);        /* (0.2.4) the Launchkey's custom-mode pads (and encoders) can follow its keys'
+                                          * channel instead of their own: their CCs on KEYS CH are the controller's too */
             continue;
         }
         if (weft_p[P_MPE_ON] && (st & 0x0Fu) >= 1u && (st & 0x0Fu) <= (uint32_t)weft_p[P_MPE_CHANS]) {
