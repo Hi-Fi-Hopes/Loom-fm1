@@ -148,6 +148,7 @@ void eng_isr_poly_pressure(int note, int v);   /* a key's own pressure (poly aft
 void eng_isr_wheel(int v);               /* CC 1, 0..127: deepens LFO 1 */
 void eng_isr_sustain(int on);
 void eng_isr_all_off(void);
+extern volatile float eng_ext_bpm;   /* MIDI clock's tempo while it comes; 0 none (app.c midi_in sets it) */
 int eng_voices(void);                    /* voices sounding */
 int eng_held(void);
 uint32_t eng_note_keys(int base, uint32_t *gated);   /* the sounding notes as the FM-1's keys' bits */                      /* notes held (or latched) for the arpeggiator */
