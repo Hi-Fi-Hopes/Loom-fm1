@@ -38,6 +38,20 @@ shot objb.png
 # the shown module's pad is white
 wait 200
 expect padcol 3
+# our own pad colours coming back (values under 100) are not presses
+midi BF 24 39
+wait 50
+midi BF 24 00
+wait 50
+expect page 3
+# the Launchkey in the other unit's mode (channel 15): this one goes quiet on it, back at the first touch on 16
+expect away 0
+midi BE 15 41
+wait 50
+expect away 1
+midi BF 15 41
+wait 50
+expect away 0
 # every bank's first sound, a chord: heard, healthy level
 midi C1 10
 wait 200

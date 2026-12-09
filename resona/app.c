@@ -25,7 +25,7 @@
  * 52..59), the other channels the keys, program change 0..63 the factory presets. */
 #include "fastmath.h"
 #include "resona.h"
-#define WEFT_VERSION "0.2.1"
+#define WEFT_VERSION "0.2.2"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -354,7 +354,7 @@ static const page_t PAGES[] = {
                                               PX_NONE}},
     {"MPE", 13, FAM_SHAPE, PIC_VOICE, 2, {P_MPE_ON, P_MPE_CHANS, P_MPE_RANGE, PX_CODE, P_PRESS_DST, P_PRESS_AMT,
                                           P_SLIDE_DST, P_SLIDE_AMT}},
-    {"MIDI", 13, FAM_SHAPE, PIC_VOICE, 3, {P_MIDI_KEYS, P_MIDI_CTL, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE}},
+    {"MIDI", 13, FAM_SHAPE, PIC_VOICE, 3, {P_MIDI_KEYS, P_MIDI_CTL, P_MPE_ON, P_MPE_CHANS, PX_NONE, PX_NONE, PX_NONE, PX_NONE}},
     {"SCALE", 7, FAM_FX, PIC_SCALE, 2, {P_SC_MODE, P_SC_ROOT, P_SC_SCALE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE}},
 };
 #define NPAGE ((int)(sizeof PAGES / sizeof PAGES[0]))
@@ -892,6 +892,8 @@ static void preset_store(int w)          /* SAVE + white key w: the sound into U
 #define MIDI_KEYS_CH ((uint32_t)weft_p[P_MIDI_KEYS])         /* the keys' channel, 1-16; 0 OMNI */
 static volatile uint32_t mi_ctl_at;      /* (0.14) when this unit's controller last spoke: after a pause, redraw its pads and screen */
 static volatile uint8_t mi_ctl_fresh;
+static volatile uint8_t mi_away;         /* the controller's encoders or pads heard on another unit's channel: the
+                                          * Launchkey is in the other FM-1's mode, so this one stops drawing on it */
 #define MI_PAD_NOTE 36u
 #define MI_ENC_CC 21u
 #define MI_ENC2_CC 52u                   /* encoder bank 2: the FM-1's own knobs and a few more */
@@ -914,6 +916,9 @@ static void midi_ctl(uint32_t st, uint32_t d1, uint32_t d2)
     /* the pads: notes 36..51, or CCs 36..51 (a custom mode's pads set to CC: 127 pressed, 0 let go) */
     if ((ty == 0x90u || ty == 0x80u || ty == 0xB0u) && d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD) {
         uint32_t k = d1 - MI_PAD_NOTE;
+        if (d2 && d2 < 100u)             /* a press is high (the Launchkey's 127): our own pad colours (59 and under)
+                                          * coming back through a MIDI box's routing are not presses */
+            return;
         if ((ty == 0x90u || ty == 0xB0u) && d2) {
             mi_pad_held |= 1u << k;
             mi_pad_n[k]++;
@@ -1029,14 +1034,20 @@ static void midi_in(void)                /* the audio interrupt, before the engi
         }
         if (st >= 0xF0u || !(st & 0x80u))
             continue;
+        if (ty == 0xB0u && (st & 0x0Fu) != MIDI_CTL_CH && (!MIDI_KEYS_CH || (st & 0x0Fu) != MIDI_KEYS_CH - 1u)
+            && ((d1 >= MI_ENC_CC && d1 < MI_ENC_CC + 8u) || (d1 >= MI_ENC2_CC && d1 < MI_ENC2_CC + 8u)
+                || (d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD)))
+            mi_away = 1;                 /* another unit's controls */
         if ((st & 0x0Fu) != MIDI_CTL_CH && MIDI_KEYS_CH && (st & 0x0Fu) != MIDI_KEYS_CH - 1u
-            && !(weft_p[P_MPE_ON] && (st & 0x0Fu) <= (uint32_t)weft_p[P_MPE_CHANS]))
-            continue;                    /* (0.14) another channel's: for the other FM-1 */
+            && !(weft_p[P_MPE_ON] && (st & 0x0Fu) >= 1u && (st & 0x0Fu) <= (uint32_t)weft_p[P_MPE_CHANS]))
+            continue;                    /* another channel's: for the other FM-1 (MPE members are channels 2..14,
+                                          * never channel 1, which the other unit's keys may use) */
         mi_last = 1u << 24 | st << 16 | d1 << 8 | d2;
         if ((st & 0x0Fu) == MIDI_CTL_CH) {
             uint32_t now = plat_ms();
-            if (now - mi_ctl_at > 1500u)
+            if (now - mi_ctl_at > 1500u || mi_away)
                 mi_ctl_fresh = 1;
+            mi_away = 0;
             mi_ctl_at = now;
         }
         if (ty == 0xC0u) {
@@ -1405,6 +1416,8 @@ static void pad_lights(void)             /* the controller's pads */
                 lt_reel[j] = (uint8_t)lt_rand();
             }
     }
+    if (mi_away)                         /* the other unit's turn on the Launchkey: leave its pads alone */
+        return;
     if (link != lt_link || ui.lights_page != ui.page) {
         lt_link = link;
         lt_force = 1;                    /* (a new listener, or a new page: all of them now) */
@@ -1593,8 +1606,21 @@ static void lk_screen(void)
     uint32_t link = plat_midi_out_link();
     char t[24];
     int k;
+    static uint8_t blanked;
     if (!plat_midi_out_room(TO_USB))
         return;
+    if (mi_away) {                       /* the other unit's turn: our encoder texts cleared once, then quiet */
+        if (!blanked && lkx_room() >= 8 * 2 * 12) {
+            for (k = 0; k < 8; k++) {
+                lk_send(0x06, 0x15u + (uint32_t)k, 0, " ");
+                lk_send(0x06, 0x15u + (uint32_t)k, 1, " ");
+            }
+            blanked = 1;
+        }
+        lkx_drain();
+        return;
+    }
+    blanked = 0;
     if (link != lk_link || mi_ctl_fresh) {   /* a new connection, or (0.14) this unit's controller back after a pause
                                               * (the other FM-1 may have drawn on it): everything again */
         lk_link = link;
@@ -2993,6 +3019,8 @@ int app_expect(const char *what, int *got)
         eng_pk = 0.0f;
     } else if (!strcmp(what, "padcol")) /* the colour last sent to the shown module's pad (3: white) */
         *got = lt_sent[PAGES[ui.page].pad];
+    else if (!strcmp(what, "away"))      /* 1: the Launchkey is in the other unit's mode (this one quiet on it) */
+        *got = mi_away;
     else if (!strcmp(what, "lights"))
         *got = ui.lights_page;
     else if ((p = param_named(what)) >= 0 && p < NPARAM)
