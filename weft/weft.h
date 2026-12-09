@@ -93,6 +93,8 @@ enum {
     /* (0.18) the sound's again: the reverb's type, the delay and reverb ducked under the playing, motion (tremolo,
      * auto-pan) */
     P_RV_TYPE = P_KEEP2_END, P_DUCK, P_MO_MODE, P_MO_RATE, P_MO_DEPTH,
+    /* (0.19) the key lights (VISUALS page): not the sound's, like the visuals (IS_KEPT) */
+    P_LIGHTS,
     NPARAM
 };
 /* an envelope's and an LFO's own parameters, from its base */
@@ -121,6 +123,8 @@ enum { AV_KEY, AV_FIXED, AV_ACCENT, AV_RISE, AV_RANDOM, NAV };   /* the arp's ve
 enum { CHM_CHORUS, CHM_ENSEMBLE, CHM_FLANGE, CHM_VIBRATO, NCHM };
 enum { DLM_PING, DLM_STEREO, DLM_MONO, DLM_DIFFUSE, DLM_WIDE, NDLM };   /* (0.18 DIFFUSE, WIDE) */
 enum { RVT_HALL, RVT_ROOM, RVT_CHAMBER, RVT_PLATE, RVT_CATHEDRAL, RVT_CLOUD, RVT_BLOOM, RVT_DARK, RVT_INFINITE, NRVT };
+enum { LT_PLAYED, LT_NOTES, LT_MARQUEE, LT_SPARKLE, LT_BOUNCE, LT_JACKPOT, NLT };   /* (0.19) key lights */
+#define IS_KEPT(p) (((p) >= P_VIS_MODE && (p) < P_KEEP_END) || ((p) >= P_MIDI_KEYS && (p) < P_KEEP2_END) || (p) == P_LIGHTS)
 enum { MOM_OFF, MOM_TREMOLO, MOM_PAN, MOM_PULSE, NMOM };   /* (0.18) motion */
 #define NARP_DIV 6                       /* 1/4 1/8 1/8T 1/16 1/16T 1/32 */
 #define NDLY_DIV 8                       /* 1/16 1/8T 1/8 1/8D 1/4 1/4T 1/4D 1/2 */
@@ -180,7 +184,8 @@ void eng_isr_wheel(int v);               /* CC 1, 0..127: deepens LFO 1 */
 void eng_isr_sustain(int on);
 void eng_isr_all_off(void);
 int eng_voices(void);                    /* voices sounding */
-int eng_held(void);                      /* notes held (or latched) for the arpeggiator */
+int eng_held(void);
+uint32_t eng_note_keys(int base, uint32_t *gated);   /* (0.19) sounding notes as the FM-1's keys' bits */                      /* notes held (or latched) for the arpeggiator */
 /* a single-cycle frame as the screen draws it: table t, position 0..1, mutator mode and amount 0..1; out[n] in -1..1 */
 void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o);   /* o: oscillator 1 or 2 (0, 1) */
 extern const float ENG_RATIO[NRATIO];

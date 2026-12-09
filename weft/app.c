@@ -28,12 +28,12 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.18"
+#define WEFT_VERSION "0.19"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
        K_AMODE, K_ADIV, K_DTIME, K_TEMPO, K_OCT, K_SEMI, K_CENT, K_PCT, K_PHASE, K_VOICES,
-       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS, K_MTSRC, K_VIS, K_HUE, K_RATIO, K_DRUM, K_DLVL, K_MIDICH, K_SCMODE, K_ROOT, K_SCALE, K_RVTYPE, K_MOMODE };
+       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS, K_MTSRC, K_VIS, K_HUE, K_RATIO, K_DRUM, K_DLVL, K_MIDICH, K_SCMODE, K_ROOT, K_SCALE, K_RVTYPE, K_MOMODE, K_LIGHTS };
 typedef struct {
     const char *name;
     int8_t lo, hi, def;
@@ -165,6 +165,7 @@ static const pinfo_t PI[NPARAM] = {
     {"KEY MODE", 0, NSCM - 1, 0, K_SCMODE}, {"ROOT", 0, 11, 0, K_ROOT}, {"SCALE", 0, NSCALE - 1, 0, K_SCALE},
     {"TYPE", 0, NRVT - 1, RVT_HALL, K_RVTYPE}, {"DUCK", 0, 127, 0, K_NUM},
     {"MOTION", 0, NMOM - 1, MOM_OFF, K_MOMODE}, {"RATE", 0, 127, 40, K_NUM}, {"DEPTH", 0, 127, 60, K_NUM},
+    {"KEY LIGHTS", 0, NLT - 1, LT_NOTES, K_LIGHTS},
 };
 _Static_assert(sizeof PI / sizeof PI[0] == NPARAM, "a PI entry for every parameter");
 
@@ -199,6 +200,7 @@ static const char *const CHM_NAME[NCHM] = {"CHORUS", "ENSEMBLE", "FLANGER", "VIB
 static const char *const DLM_NAME[NDLM] = {"PING", "STEREO", "MONO", "DIFFUSE", "WIDE"};
 static const char *const RVT_NAME[NRVT] = {"HALL", "ROOM", "CHAMBER", "PLATE", "CATHEDRAL", "CLOUD", "BLOOM", "DARK",
                                            "INFINITE"};
+static const char *const LT_NAME[NLT] = {"PLAYED", "NOTES", "MARQUEE", "SPARKLE", "BOUNCE", "JACKPOT"};
 static const char *const MOM_NAME[NMOM] = {"OFF", "TREMOLO", "AUTO-PAN", "PULSE"};
 static const char *const ADIV_NAME[NARP_DIV] = {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
 static const char *const DT_NAME[NDLY_DIV] = {"1/16", "1/8T", "1/8", "1/8D", "1/4", "1/4T", "1/4D", "1/2"};
@@ -275,7 +277,7 @@ static const page_t PAGES[] = {
                                      P_RV_LOCUT}},
     {"FX 4", 12, FAM_FX, PIC_FX, 3, {P_LO_BITS, P_LO_RATE, P_WIDTH, PX_NONE, P_EQ_LOW, P_EQ_MID, P_EQ_FREQ, P_EQ_HIGH}},
     {"VOICE", 13, FAM_SHAPE, PIC_VOICE, 0, {P_V_MODE, P_V_GLIDE, P_V_BEND, P_V_DRIFT, P_V_VOICES, P_V_TRANS, P_V_TUNE, PX_CPU}},
-    {"VISUALS", 13, FAM_SHAPE, PIC_VIS, 1, {P_VIS_MODE, P_VIS_HUE, P_VIS_GAIN, P_VIS_SPEED, PX_NONE, PX_NONE, PX_NONE,
+    {"VISUALS", 13, FAM_SHAPE, PIC_VIS, 1, {P_VIS_MODE, P_VIS_HUE, P_VIS_GAIN, P_VIS_SPEED, P_LIGHTS, PX_NONE, PX_NONE,
                                             PX_NONE}},
     {"MPE", 13, FAM_SHAPE, PIC_VOICE, 2, {P_MPE_ON, P_MPE_CHANS, P_MPE_RANGE, PX_CODE, P_PRESS_DST, P_PRESS_AMT,
                                           P_SLIDE_DST, P_SLIDE_AMT}},
@@ -495,6 +497,7 @@ static void param_text(int p, int v, char *b, int short_dest)
     case K_DLMODE: text_cat(b, DLM_NAME[(uint32_t)v % NDLM]); break;
     case K_RVTYPE: text_cat(b, RVT_NAME[(uint32_t)v % NRVT]); break;
     case K_MOMODE: text_cat(b, MOM_NAME[(uint32_t)v % NMOM]); break;
+    case K_LIGHTS: text_cat(b, LT_NAME[(uint32_t)v % NLT]); break;
     case K_WIDTH: int_text((v * 100 + 32) / 64, b); text_cat(b, "%"); break;
     case K_EQF: {                        /* 150 Hz .. 6.3 kHz, as the engine sets it */
         int hz = (int)(150.0f * fm_exp2f((float)v * (5.4f / 127.0f)));
@@ -1061,18 +1064,19 @@ static void preset_recall(int i)
 {
     int k;
     char t[20], b[20];
-    int8_t vis[P_KEEP_END - P_VIS_MODE], mch[P_KEEP2_END - P_MIDI_KEYS];
+    int8_t vis[P_KEEP_END - P_VIS_MODE], mch[P_KEEP2_END - P_MIDI_KEYS], lights;
     for (k = 0; k < P_KEEP_END - P_VIS_MODE; k++)   /* (the visuals, the MPE set-up, MIDI channels and scale stay) */
         vis[k] = weft_p[P_VIS_MODE + k];
     for (k = 0; k < P_KEEP2_END - P_MIDI_KEYS; k++)
         mch[k] = weft_p[P_MIDI_KEYS + k];
+    lights = weft_p[P_LIGHTS];
     ui.preset = (i % NPRESET + NPRESET) % NPRESET;
     if (ui.preset < WEFT_BASE) {         /* Loom's: INIT with the values it names */
         const loom_preset_t *lp = &LOOM[ui.preset];
         sound_defaults();
         for (k = 0; k < lp->n && k < NLOOM_PAIRS; k++)
-            if (lp->pv[k].p < NPARAM)
-                weft_p[lp->pv[k].p] = (int8_t)clamp(lp->pv[k].v, PI[lp->pv[k].p].lo, PI[lp->pv[k].p].hi);
+            /* (pv[k].p is a byte: under NPARAM, 256, always) */
+            weft_p[lp->pv[k].p] = (int8_t)clamp(lp->pv[k].v, PI[lp->pv[k].p].lo, PI[lp->pv[k].p].hi);
     } else if (ui.preset < USER_BASE) {
         const int16_t *s = FACTORY[ui.preset - WEFT_BASE].set;
         sound_defaults();
@@ -1088,6 +1092,7 @@ static void preset_recall(int i)
         weft_p[P_VIS_MODE + k] = vis[k];
     for (k = 0; k < P_KEEP2_END - P_MIDI_KEYS; k++)
         weft_p[P_MIDI_KEYS + k] = mch[k];
+    weft_p[P_LIGHTS] = lights;
     tables_fix();
     ui.edited = 0;
     ui.dirty = 1;
@@ -1704,7 +1709,7 @@ static void cell_turn(int k, int e, int from_midi)
         return;
     weft_p[p] = (int8_t)v;
     eng_defaults(p);
-    if ((p < P_VIS_MODE || p >= P_KEEP_END) && (p < P_MIDI_KEYS || p >= P_KEEP2_END))   /* (not the sound: no star) */
+    if (!IS_KEPT(p))   /* (not the sound: no star) */
         ui.edited = 1;
     ui.dirty = 1;
     ui.pop_p = p;
@@ -1984,6 +1989,66 @@ static void bank2_turn(int k, int e)
     ui.redraw |= 7;
 }
 
+/* (0.19) the keys' lights: the notes sounding, from the keys, the arpeggiator or any MIDI (folded by octaves onto the
+ * 27 keys from the keyboard's own octave; held bright, fading ones at the middle level), over a moving pattern on the
+ * dim layer (KEY LIGHTS on the VISUALS page). PLAYED: as before, the keys pressed */
+static void key_lights(uint32_t lit, uint32_t keys, uint32_t dim)
+{
+    static uint32_t sparkle, sp_tick, rng = 0x2545F491u, last_arp;
+    static uint8_t flash;
+    uint32_t now = plat_ms(), g = 0, fade = 0, pat = 0, all = (1u << NKEYS) - 1u;
+    int mode = (int)((uint32_t)weft_p[P_LIGHTS] % NLT), k;
+    if (mode != LT_PLAYED)
+        fade = eng_note_keys(53 + 12 * ui.octave, &g);
+    switch (mode) {
+    case LT_MARQUEE:                     /* a casino marquee: every third key, stepping along */
+        for (k = 0; k < NKEYS; k++)
+            if ((k + (int)(now / 110u)) % 3 == 0)
+                pat |= 1u << k;
+        break;
+    case LT_SPARKLE:                     /* keys twinkling at random */
+        if (now / 60u != sp_tick) {      /* every 60 ms one key on, one or two off */
+            sp_tick = now / 60u;
+            rng ^= rng << 13, rng ^= rng >> 17, rng ^= rng << 5;
+            sparkle |= 1u << ((rng >> 8) % NKEYS);
+            sparkle &= ~(1u << ((rng >> 16) % NKEYS));
+            if (rng & 1u)
+                sparkle &= ~(1u << ((rng >> 24) % NKEYS));
+        }
+        pat = sparkle & all;
+        break;
+    case LT_BOUNCE: {                    /* a light running up and down, a short trail behind it */
+        int t = (int)(now / 45u) % (2 * NKEYS - 2), x = t < NKEYS ? t : 2 * NKEYS - 2 - t;
+        pat = 1u << x;
+        if (x > 0)
+            pat |= 1u << (x - 1);
+        if (x < NKEYS - 1)
+            pat |= 1u << (x + 1);
+        break;
+    }
+    case LT_JACKPOT:                     /* the marquee, and the whole row flashing at each arpeggiated note */
+        if (weft_view.arp_step != last_arp) {
+            last_arp = weft_view.arp_step;
+            flash = 3;
+        }
+        for (k = 0; k < NKEYS; k++)
+            if ((k + (int)(now / 80u)) % 4 < 2)
+                pat |= 1u << k;
+        if (flash) {
+            flash--;
+            pat = all;
+        }
+        break;
+    default: break;
+    }
+    if (mode == LT_PLAYED) {
+        plat_lights(lit, keys, dim, 0, 1);
+        return;
+    }
+    plat_lights(lit, keys | g, dim, pat & ~(keys | g | fade), 1);
+    plat_lights_mid(0, fade & ~(keys | g));
+}
+
 static void input(void)
 {
     uint32_t keys, btn = plat_buttons(), k;
@@ -2081,7 +2146,7 @@ static void input(void)
             lit |= 1u << B_SEQ;
         if (ui.dirty)
             dim |= 1u << B_SAVE;
-        plat_lights(lit, keys, dim, 0, 1);
+        key_lights(lit, keys, dim);
     }
     pad_lights();
     lk_screen();

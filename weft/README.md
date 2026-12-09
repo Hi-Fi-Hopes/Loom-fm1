@@ -360,3 +360,11 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
     P_MIDI_KEYS..P_KEEP2_END stay global. Older sounds load with HALL and the rest off: they sound as before (host
     wav bit-identical on a reverb and delay preset).
   - Tests xtables.txt, fx5.txt; pictures, fm, engines2, engines3 follow the new TABLE order.
+- 0.19: the FM-1's keys light for every note sounding: played on the keys, by the arpeggiator or from any MIDI
+  source, each folded by octaves onto the 27 keys from the keyboard's octave (eng_note_keys); held notes bright,
+  notes fading in their release at the middle level. KEY LIGHTS on the VISUALS page (VOICE pad twice; kept across
+  presets): PLAYED (as before: the keys pressed), NOTES (the default), and casino-style patterns on the dim layer
+  under the notes: MARQUEE (every third key stepping along), SPARKLE (keys twinkling at random), BOUNCE (a light
+  running up and down), JACKPOT (a marquee, the whole row flashing at each arpeggiated note). P_LIGHTS is the last
+  parameter (NPARAM 256 = USER_PSIZE: no room for more without a new user-slot layout); IS_KEPT() names the
+  parameters a preset leaves alone. Test lights.txt.

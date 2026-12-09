@@ -917,6 +917,28 @@ int eng_voices(void)
     return n;
 }
 int eng_held(void) { return nheld; }
+/* (0.19) the notes sounding, as keys from base (27 of them), each folded by octaves into the keys: *gated the ones
+ * still held (or the arpeggiator's), the result those fading in their release (above -26 dB) */
+uint32_t eng_note_keys(int base, uint32_t *gated)
+{
+    uint32_t g = 0, r = 0;
+    int i;
+    for (i = 0; i < NVOICE; i++) {
+        int n = vc[i].note, st = vc[i].env[0].stage;
+        if (n < 0 || st == ENV_IDLE)
+            continue;
+        while (n < base)
+            n += 12;
+        while (n > base + 26)
+            n -= 12;
+        if (st != ENV_REL)
+            g |= 1u << (n - base);
+        else if (vc[i].env[0].lvl > 0.05f)
+            r |= 1u << (n - base);
+    }
+    *gated = g;
+    return r & ~g;
+}
 
 void eng_overload(void)                  /* the oldest voice let go at once (a quick fade, not a click) */
 {

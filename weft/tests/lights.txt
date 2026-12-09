@@ -1,0 +1,43 @@
+# Chapmania 0.19: the keys light for the notes sounding, from any MIDI (C4, and F#1 folded up onto F#3's key), then
+# KEY LIGHTS SPARKLE and JACKPOT on the VISUALS page (VOICE pad twice)
+wait 7600
+leds
+midi 90 3C 64
+midi 90 1E 64
+wait 100
+leds
+midi 80 3C 00
+midi 80 1E 00
+wait 3000
+leds
+midi BE 31 7F
+midi BE 31 00
+wait 60
+midi BE 31 7F
+midi BE 31 00
+wait 60
+midi BE 19 41
+wait 60
+midi BE 19 41
+wait 60
+midi BE 19 41
+wait 60
+midi BE 19 41
+wait 60
+expect p255 3
+leds
+midi 90 3C 64
+wait 300
+leds
+shot lights.png
+midi 80 3C 00
+midi BE 19 41
+wait 60
+midi BE 19 41
+wait 60
+midi BE 19 41
+wait 60
+midi BE 19 41
+wait 60
+expect p255 5
+leds
