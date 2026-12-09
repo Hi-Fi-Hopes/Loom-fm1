@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.19.4"
+#define WEFT_VERSION "0.19.5"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -1165,15 +1165,16 @@ static int32_t mi_arp_seen;
 static volatile int32_t mi_pc_n, mi_pc;
 static int32_t mi_pc_seen;
 
+static uint8_t pad_sent[16];             /* (0.19.5) the colour last sent to each pad */
 static void midi_ctl(uint32_t st, uint32_t d1, uint32_t d2)
 {
     uint32_t ty = st & 0xF0u;
     /* the pads: notes 36..51, or CCs 36..51 (a custom mode's pads set to CC: 127 pressed, 0 let go) */
     if ((ty == 0x90u || ty == 0x80u || ty == 0xB0u) && d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD) {
         uint32_t k = d1 - MI_PAD_NOTE;
-        /* (0.19.1) a press is a high value (the Launchkey's 127). Our own pad colours (51 and under) coming back
-         * through a MIDI box's routing would otherwise read as presses of other pads, switching pages by themselves */
-        if (d2 && d2 < 100u)
+        /* (0.19.5) our own colour for this pad coming back through a MIDI box's routing is not a press (0.19.1 took
+         * every value under 100 for one, but the Launchkey's pads send their velocity: only the exact echo is dropped) */
+        if (d2 && d2 == pad_sent[k])
             return;
         if ((ty == 0x90u || ty == 0xB0u) && d2) {
             mi_pad_held |= 1u << k;
@@ -1330,7 +1331,7 @@ static void midi_in(void)                /* the audio interrupt, before the engi
             continue;
         if (ty == 0xB0u && (st & 0x0Fu) != MIDI_CTL_CH && (!MIDI_KEYS_CH || (st & 0x0Fu) != MIDI_KEYS_CH - 1u)
             && ((d1 >= MI_ENC_CC && d1 < MI_ENC_CC + 8u) || (d1 >= MI_ENC2_CC && d1 < MI_ENC2_CC + 8u)
-                || (d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD)))
+                || (d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD && d2 >= 100u)))
             mi_away = 1;                 /* (0.19.3) another unit's controls */
         if ((st & 0x0Fu) != MIDI_CTL_CH && MIDI_KEYS_CH && (st & 0x0Fu) != MIDI_KEYS_CH - 1u
             && !(weft_p[P_MPE_ON] && (st & 0x0Fu) <= (uint32_t)weft_p[P_MPE_CHANS]))
@@ -1359,6 +1360,18 @@ static void midi_in(void)                /* the audio interrupt, before the engi
         }
         if ((st & 0x0Fu) == MIDI_CTL_CH) {
             midi_ctl(st, d1, d2);
+            continue;
+        }
+        if (ty == 0xB0u && MIDI_KEYS_CH && (st & 0x0Fu) == MIDI_KEYS_CH - 1u
+            && ((d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD) || (d1 >= MI_ENC_CC && d1 < MI_ENC_CC + 8u)
+                || (d1 >= MI_ENC2_CC && d1 < MI_ENC2_CC + 8u))) {
+            uint32_t now = plat_ms();    /* (and, like CTRL CH, they bring this unit back to the Launchkey's screen) */
+            if (now - mi_ctl_at > 1500u || mi_away)
+                mi_ctl_fresh = 1;
+            mi_ctl_at = now;
+            mi_away = 0;
+            midi_ctl(st, d1, d2);        /* (0.19.5) the Launchkey's custom-mode pads (and encoders) can follow its keys'
+                                          * channel instead of their own: their CCs on KEYS CH are the controller's too */
             continue;
         }
         if (weft_p[P_MPE_ON] && (st & 0x0Fu) >= 1u && (st & 0x0Fu) <= (uint32_t)weft_p[P_MPE_CHANS]) {
@@ -1863,6 +1876,7 @@ static void pad_lights(void)             /* the controller's pads: the module sh
     for (k = 0; k < NPAD; k++) {
         int lit = k == PAGES[ui.page].pad;
         uint32_t c = FAM_PAD[PAD_FAM[k]][lit ? 0 : 1];
+        pad_sent[k] = (uint8_t)c;
         /* as a note and as a CC (the custom mode's pads are CCs; which one lights them is untested) */
         plat_midi_out(0x09u | (0x90u | MIDI_CTL_CH) << 8 | (MI_PAD_NOTE + (uint32_t)k) << 16 | c << 24);
         plat_midi_out(0x0Bu | (0xB0u | MIDI_CTL_CH) << 8 | (MI_PAD_NOTE + (uint32_t)k) << 16 | c << 24);

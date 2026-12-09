@@ -1,13 +1,35 @@
-# Chapmania 0.19.1: pad colours echoed back (ch 15, values 1-99, as CC and note) do not press pads; 127 does
+# Chapmania 0.19.5: the colours sent to the pads echoed back (ch 15, as CC and note) do not press them; a press at any
+# velocity does (the Launchkey's pads send their velocity); with KEYS CH set, pad CCs on the keys' channel work too
 wait 7600
 expect page 0
-midi BE 2C 2D
-midi 9E 2C 2D
-midi BE 30 21
-midi 9E 30 21
+midi BE 2C 17
+midi 9E 2C 17
+midi BE 30 23
+midi 9E 30 23
 wait 60
 expect page 0
-midi BE 30 7F
+midi BE 30 40
 midi BE 30 00
+wait 60
+expect page 26
+midi BE 31 7F
+midi BE 31 00
+wait 60
+midi BE 31 7F
+midi BE 31 00
+wait 60
+midi BE 31 7F
+midi BE 31 00
+wait 60
+midi BE 31 7F
+midi BE 31 00
+wait 60
+midi BE 15 41
+wait 60
+midi BE 15 41
+wait 60
+expect p245 1
+midi B0 30 55
+midi B0 30 00
 wait 60
 expect page 26

@@ -385,3 +385,8 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
 Incoming MIDI clock (any port; 24 ticks a beat) sets the tempo of the arp and the tempo-synced delay, and the ARP page
 shows it. About 500 ms after the last tick the unit goes back to its own TEMPO setting. Start and stop still turn the
 arp on and off. The arp's steps follow the clock's tempo, not its exact tick positions. Test: `tests/clock.txt`.
+- 0.19.5 (on 0.19.4's clock follow): from Dan's hardware via the KEE thread: the Launchkey's pads send their
+  velocity (often under 100), so 0.19.1's "under 100 is an echo" dropped real presses; now only the exact colour
+  last sent to that pad is taken as an echo. And its custom-mode pads arrive on the Launchkey's keys channel: CCs
+  36-51 and the encoder CCs (21-28, 52-59) on KEYS CH (when set) are the controller's too (never notes), and bring
+  this unit back to the Launchkey's screen like CTRL CH does. Test pad_echo.txt.
