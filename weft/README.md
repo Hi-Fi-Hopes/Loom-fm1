@@ -372,3 +372,6 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
   a high value (the Launchkey sends 127); values 1-99 on the pads' notes and CCs are ignored. Chapmania's own pad
   colours (51 and under, sent as notes and CCs on the control channel) coming back through a MIDI box's routing read
   as presses of other pads before, switching pages by themselves. Test pad_echo.txt.
+- 0.19.2: Dan: FM1-A (KEYS CH 1) still played the Launchkey's channel 2 (meant for FM1-B). MPE on lets its member
+  channels (2 to MEMBERS + 1) play whatever KEYS CH says, and MPE is kept across presets, so it stays on from the
+  K-Board's set-up. The MIDI page now shows MPE and MEMBERS too (cells 3, 4) to turn it off there. Test mpe_ch.txt.

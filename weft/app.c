@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.19.1"
+#define WEFT_VERSION "0.19.2"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -281,7 +281,7 @@ static const page_t PAGES[] = {
                                             PX_NONE}},
     {"MPE", 13, FAM_SHAPE, PIC_VOICE, 2, {P_MPE_ON, P_MPE_CHANS, P_MPE_RANGE, PX_CODE, P_PRESS_DST, P_PRESS_AMT,
                                           P_SLIDE_DST, P_SLIDE_AMT}},
-    {"MIDI", 13, FAM_SHAPE, PIC_VOICE, 3, {P_MIDI_KEYS, P_MIDI_CTL, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE}},
+    {"MIDI", 13, FAM_SHAPE, PIC_VOICE, 3, {P_MIDI_KEYS, P_MIDI_CTL, P_MPE_ON, P_MPE_CHANS, PX_NONE, PX_NONE, PX_NONE, PX_NONE}},   /* (0.19.2) MPE here too: its member channels play whatever KEYS CH says */
     {"SCALE", 7, FAM_FX, PIC_SCALE, 2, {P_SC_MODE, P_SC_ROOT, P_SC_SCALE, PX_NONE, PX_NONE, PX_NONE, PX_NONE, PX_NONE}},
     /* (0.16) the wave editor, on the OSC 3 pad */
     {"WAVE 1-8", 2, FAM_OSC, PIC_WAVE, 0, {PX_UH(0), PX_UH(1), PX_UH(2), PX_UH(3), PX_UH(4), PX_UH(5), PX_UH(6), PX_UH(7)}},
