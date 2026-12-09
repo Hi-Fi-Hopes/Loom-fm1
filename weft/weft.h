@@ -174,6 +174,9 @@ int eng_held(void);                      /* notes held (or latched) for the arpe
 void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o);   /* o: oscillator 1 or 2 (0, 1) */
 extern const float ENG_RATIO[NRATIO];
 const char *eng_table_name(int t);
+/* (0.17) Chapmania on wavetables: the engines taken out (their TABLE values kept, so saved sounds still load):
+ * eng_sub(t) is t, or the wavetable that stands in for a removed engine */
+int eng_sub(int t);
 const char *eng_pd_name(int v);         /* PHASE's SHAPE, 0..127 */
 const char *eng_chip_arp_name(int v);   /* CHIP's ARP, 0..127 */
 const char *eng_chord_name(float pos);  /* CHORD's chord at a POSITION 0..1 */

@@ -1,4 +1,4 @@
-# Chapmania 0.12/0.13: each engine's moving picture on OSC 1 (pic16.png .. pic27.png)
+# Chapmania 0.12/0.13: each engine's moving picture on OSC 1 (pic16.png .. pic27.png; 0.17: FM SAW PHASE CHIP CHORD ADD FORMANT USER 1-4)
 wait 7600
 expect page 0
 midi BE 15 41
@@ -88,7 +88,7 @@ midi 80 3C 00
 wait 400
 midi BE 15 41
 wait 1500
-expect p0 17
+expect p0 19
 midi 90 3C 64
 wait 150
 shot pic17.png
@@ -97,7 +97,7 @@ midi 80 3C 00
 wait 400
 midi BE 15 41
 wait 1500
-expect p0 18
+expect p0 20
 midi 90 3C 64
 wait 150
 shot pic18.png
@@ -106,7 +106,7 @@ midi 80 3C 00
 wait 400
 midi BE 15 41
 wait 1500
-expect p0 19
+expect p0 21
 midi 90 3C 64
 wait 150
 shot pic19.png
@@ -115,7 +115,7 @@ midi 80 3C 00
 wait 400
 midi BE 15 41
 wait 1500
-expect p0 20
+expect p0 22
 midi 90 3C 64
 wait 150
 shot pic20.png
@@ -124,7 +124,7 @@ midi 80 3C 00
 wait 400
 midi BE 15 41
 wait 1500
-expect p0 21
+expect p0 24
 midi 90 3C 64
 wait 150
 shot pic21.png
@@ -133,7 +133,7 @@ midi 80 3C 00
 wait 400
 midi BE 15 41
 wait 1500
-expect p0 22
+expect p0 25
 midi 90 3C 64
 wait 150
 shot pic22.png
@@ -142,7 +142,7 @@ midi 80 3C 00
 wait 400
 midi BE 15 41
 wait 1500
-expect p0 23
+expect p0 28
 midi 90 3C 64
 wait 150
 shot pic23.png
@@ -151,7 +151,7 @@ midi 80 3C 00
 wait 400
 midi BE 15 41
 wait 1500
-expect p0 24
+expect p0 29
 midi 90 3C 64
 wait 150
 shot pic24.png
@@ -160,7 +160,7 @@ midi 80 3C 00
 wait 400
 midi BE 15 41
 wait 1500
-expect p0 25
+expect p0 30
 midi 90 3C 64
 wait 150
 shot pic25.png
@@ -169,7 +169,7 @@ midi 80 3C 00
 wait 400
 midi BE 15 41
 wait 1500
-expect p0 26
+expect p0 31
 midi 90 30 64
 wait 150
 shot pic26.png
@@ -178,7 +178,7 @@ midi 80 30 00
 wait 400
 midi BE 15 41
 wait 1500
-expect p0 27
+expect p0 31
 midi 90 3C 64
 wait 150
 shot pic27.png

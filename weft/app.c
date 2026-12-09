@@ -28,7 +28,7 @@
  *   any channel   program change = preset 1..32, CC 120 / 123 all notes off */
 #include "fastmath.h"
 #include "weft.h"
-#define WEFT_VERSION "0.16"
+#define WEFT_VERSION "0.17"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -317,14 +317,6 @@ static int page_param(int pg, int k)
         return (o ? P_O2_E1 : P_O1_E1) + 1;
     if (p == (o ? P_O2_SCAN : P_O1_SCAN))
         return (o ? P_O2_E1 : P_O1_E1) + 2;
-    if (t == ENG_KIT) {                  /* DRUM KIT: SEMI, FINE, LEVEL give way to the drum being edited */
-        if (p == (o ? P_O2_SEMI : P_O1_SEMI))
-            return P_DK_SEL;
-        if (p == (o ? P_O2_FINE : P_O1_FINE))
-            return P_DK_TUNE;
-        if (p == (o ? P_MX_O2 : P_MX_O1))
-            return P_DK_LVL;
-    }
     return p;
 }
 static void dk_view(void)                /* DRUM TUNE and DRUM LEVEL: the drum DRUM names (its packed value) */
@@ -351,8 +343,6 @@ static void eng_defaults(int p)           /* TABLE turned to an engine: its own 
         return;
     for (k = 0; k < 3; k++)
         weft_p[(p == P_O2_TABLE ? P_O2_E1 : P_O1_E1) + k] = D[t - ENG_PLUCK][k];
-    if (t == ENG_KIT)                    /* (the kit in its own tuning) */
-        weft_p[p == P_O2_TABLE ? P_O2_POS : P_O1_POS] = 64;
 }
 static const char *pname(int p)
 {
@@ -412,12 +402,6 @@ static void param_text(int p, int v, char *b, int short_dest)
         text_cat(b, eng_chord_name((float)v / 127.0f));   /* CHORD's POSITION: the chord */
         return;
     }
-    if ((p == P_O1_POS || p == P_O2_POS) && weft_p[p == P_O2_POS ? P_O2_TABLE : P_O1_TABLE] == ENG_KIT) {
-        int st = (v - 64) * 12 / 64;     /* DRUM KIT's POSITION: its tuning, in semitones */
-        signed_text(st, b);
-        text_cat(b, " ST");
-        return;
-    }
     if (p >= P_O1_E1 && p <= P_O2_E3) {  /* PHASE's SHAPE and CHIP's ARP by name */
         int o = p >= P_O2_E1, t = weft_p[o ? P_O2_TABLE : P_O1_TABLE], k = (p - P_O1_E1) % 3;
         if (t == ENG_PD && k == 0) {
@@ -471,7 +455,7 @@ static void param_text(int p, int v, char *b, int short_dest)
     case K_AVEL: text_cat(b, AV_NAME[(uint32_t)v % NAV]); break;
     case K_MTSRC: text_cat(b, MS_NAME[(uint32_t)v % NMS]); break;
     case K_VIS: text_cat(b, VIS_NAME[(uint32_t)v % NVIS]); break;
-    case K_DRUM: text_cat(b, eng_drum_name(v)); break;
+    case K_DRUM: int_text(v + 1, b); break;   /* (0.17: the drum kit taken out) */
     case K_DLVL: {                       /* 0 off, 7 as made */
         static const char *const L[10] = {"OFF", "-16 DB", "-12 DB", "-9 DB", "-6 DB", "-4 DB", "-2 DB", "0 DB",
                                           "+2 DB", "+4 DB"};
@@ -653,41 +637,33 @@ static const factory_t FACTORY[NFACTORY] = {
 #define RES1(dec, exc, bri, pos) P_O1_TABLE, ENG_RESO, P_O1_E1, dec, P_O1_E2, exc, P_O1_E3, bri, P_O1_POS, pos
 #define RES2(dec, exc, bri, pos) P_O2_TABLE, ENG_RESO, P_O2_E1, dec, P_O2_E2, exc, P_O2_E3, bri, P_O2_POS, pos
 #define PLUCKED(r) P_E1 + E_ATK, 0, P_E1 + E_DEC, 110, P_E1 + E_SUS, 0, P_E1 + E_REL, r
-    {"NYLON DUSK", {STR1(75, 40, 50, 40), P_MX_O2, 0, PLUCKED(80), P_F1_CUT, 100, P_CH_MIX, 45, P_RV_MIX, 55, END}},
-    {"HARP LIGHT", {STR1(95, 20, 70, 60), P_MX_O2, 0, PLUCKED(95), P_F1_CUT, 110, P_RV_MIX, 85, P_RV_SIZE, 110,
-                    P_DL_MIX, 30, P_DL_TIME, 5, P_DL_FB, 50, END}},
-    {"KOTO RAIN", {STR1(60, 15, 90, 70), STR2(55, 25, 80, 60), P_O2_SEMI, 12, P_MX_O2, 40, PLUCKED(70), P_F1_CUT, 105,
-                   P_DL_MIX, 45, P_DL_MODE, DLM_PING, P_DL_TIME, 3, P_DL_FB, 55, P_RV_MIX, 55, END}},
-    {"DULCIMER DRIFT", {STR1(90, 50, 60, 55), STR2(90, 45, 60, 55), P_O2_FINE, 8, P_MX_O2, 90, PLUCKED(90),
-                        P_F1_CUT, 100, P_V_DRIFT, 35, P_CH_MIX, 40, P_RV_MIX, 65, END}},
-    {"SOFT MARIMBA", {RES1(40, 0, 50, 32), P_MX_O2, 0, PLUCKED(60), P_F1_CUT, 110, P_RV_MIX, 45, END}},
-    {"HANDPAN DREAM", {RES1(85, 0, 45, 64), P_MX_O2, 0, PLUCKED(100), P_F1_CUT, 110, P_RV_MIX, 70, P_RV_SIZE, 105,
-                       P_DL_MIX, 25, P_DL_TIME, 6, P_DL_FB, 45, END}},
-    {"TEMPLE BELLS", {RES1(110, 0, 70, 96), P_MX_O2, 0, PLUCKED(115), P_F1_CUT, 115, P_RV_MIX, 85, P_RV_SIZE, 120,
-                      P_RV_SHIM, 45, END}},
-    {"GLASS HARMONICS", {RES1(100, 60, 60, 127), P_MX_O2, 0, P_E1 + E_ATK, 70, P_E1 + E_SUS, 115, P_E1 + E_REL, 100,
-                         P_F1_CUT, 105, P_RV_MIX, 90, P_RV_SIZE, 120, P_CH_MIX, 40, END}},
-    {"BOWED METAL", {RES1(120, 100, 55, 96), P_MX_O2, 0, P_E1 + E_ATK, 95, P_E1 + E_SUS, 120, P_E1 + E_REL, 110,
-                     P_F1_TYPE, F1_LADDER, P_F1_CUT, 80, P_F1_RES, 30, P_RV_MIX, 95, P_RV_SIZE, 125, END}},
-    {"BREATH PIPES", {RES1(60, 95, 40, 0), P_MX_O2, 0, P_F1_TYPE, F1_LADDER, P_F1_CUT, 85, P_F1_RES, 15,
-                      P_L1 + L_SHAPE, LS_SINE, P_L1 + L_RATE, 50, P_L1 + L_DEST, D_PITCH, P_L1 + L_DEPTH, 2,
-                      P_L1 + L_DLY, 60, P_L1 + L_FADE, 70, P_E1 + E_ATK, 40, P_E1 + E_SUS, 115, P_E1 + E_REL, 60,
-                      P_RV_MIX, 60, END}},
-    {"KALIMBA", {RES1(55, 0, 60, 50), P_MX_O2, 0, PLUCKED(55), P_F1_CUT, 110, P_DL_MIX, 30, P_DL_TIME, 4, P_DL_FB, 40,
-                 P_RV_MIX, 45, END}},
-    {"STRING AND GLASS", {STR1(85, 30, 60, 50), RES2(95, 0, 55, 127), P_O2_SEMI, 12, P_MX_O2, 45, PLUCKED(95),
-                          P_F1_CUT, 110, P_RV_MIX, 75, P_RV_SIZE, 110, END}},
-    {"PLUCK CASCADE", {P_A_ON, 1, P_A_MODE, AM_UP, P_A_OCT, 2, P_A_GATE, 60, STR1(80, 25, 75, 55), P_MX_O2, 0,
-                       PLUCKED(80), P_F1_CUT, 105, P_DL_MIX, 50, P_DL_MODE, DLM_PING, P_DL_TIME, 2, P_DL_FB, 60,
-                       P_RV_MIX, 65, END}},
-    {"BELL RAIN", {P_A_ON, 1, P_A_MODE, AM_RANDOM, P_A_OCT, 2, P_A_CHANCE, 70, RES1(90, 0, 65, 96), P_MX_O2, 0,
-                   PLUCKED(100), P_F1_CUT, 115, P_DL_MIX, 45, P_DL_TIME, 3, P_DL_FB, 60, P_RV_MIX, 85, P_RV_SIZE, 115,
-                   END}},
-    {"BOWED STRINGS", {RES1(127, 120, 45, 0), RES2(127, 120, 40, 0), P_O2_FINE, -9, P_MX_O2, 80, P_E1 + E_ATK, 100,
-                       P_E1 + E_SUS, 125, P_E1 + E_REL, 105, P_F1_TYPE, F1_LADDER, P_F1_CUT, 70, P_F1_RES, 20,
-                       P_CH_MIX, 60, P_RV_MIX, 80, P_RV_SIZE, 115, END}},
-    {"PRESSURE PANS", {RES1(85, 0, 45, 64), P_MX_O2, 0, PLUCKED(100), P_PRESS_DST, D_O1_POS, P_PRESS_AMT, 40,
-                       P_SLIDE_DST, D_CUT1, P_SLIDE_AMT, 35, P_F1_CUT, 95, P_RV_MIX, 70, P_DL_MIX, 25, END}},
+    /* (0.17) wavetable rebuilds of the presets that used STRING, RESONATOR, DRUM KIT, WIND and E-PIANO (those engines
+     * went to the second FM-1): plucks and mallets from a table's bright strike (envelope 3 on POSITION, envelope 2
+     * on the filter); the drum kits' slots now hold wavetable sounds of their own */
+#define W1(t, pos) P_O1_TABLE, t, P_O1_POS, pos
+#define W2(t, pos, lvl) P_O2_TABLE, t, P_O2_POS, pos, P_MX_O2, lvl
+#define PLK(dec, rel) P_E1 + E_ATK, 0, P_E1 + E_DEC, dec, P_E1 + E_SUS, 0, P_E1 + E_REL, rel
+#define FENV(amt, dec) P_F1_ENV, amt, P_E2 + E_ATK, 0, P_E2 + E_DEC, dec, P_E2 + E_SUS, 0
+#define PENV(dst, amt, dec) P_E3 + E_ATK, 0, P_E3 + E_DEC, dec, P_E3 + E_SUS, 0, P_E3 + E_DEST, dst, P_E3 + E_AMT, amt
+#define PAD(a, r) P_E1 + E_ATK, a, P_E1 + E_SUS, 120, P_E1 + E_REL, r
+#define WL(n, sh, rate, dst, dep) P_L1 + 8 * (n) + L_SHAPE, sh, P_L1 + 8 * (n) + L_RATE, rate, \
+    P_L1 + 8 * (n) + L_DEST, dst, P_L1 + 8 * (n) + L_DEPTH, dep
+    {"NYLON DUSK", {W1(14, 50), W2(9, 30, 40), P_O2_SEMI, 12, PLK(95, 60), P_F1_CUT, 55, FENV(30, 60), P_F1_VEL, 40, PENV(D_O1_POS, 25, 40), P_CH_MIX, 30, P_RV_MIX, 45, END}},
+    {"HARP LIGHT", {W1(15, 40), W2(9, 60, 50), PLK(100, 80), P_F1_CUT, 75, FENV(20, 55), PENV(D_O1_POS, 30, 35), P_DL_MIX, 25, P_RV_MIX, 70, P_RV_SIZE, 100, END}},
+    {"KOTO RAIN", {W1(9, 70), W2(3, 40, 35), P_O2_SEMI, 7, PLK(85, 50), P_F1_TYPE, F1_BP, P_F1_CUT, 75, P_F1_RES, 40, FENV(20, 45), P_DL_MIX, 35, P_DL_MODE, DLM_PING, P_RV_MIX, 50, END}},
+    {"DULCIMER DRIFT", {W1(9, 55), W2(9, 55, 100), P_O2_FINE, 9, PLK(100, 75), P_F1_CUT, 70, FENV(25, 60), PENV(D_O1_POS, 20, 50), P_CH_MIX, 50, P_RV_MIX, 60, P_V_DRIFT, 30, END}},
+    {"SOFT MARIMBA", {W1(10, 30), W2(15, 20, 40), P_O2_SEMI, 24, PLK(70, 40), P_F1_CUT, 60, FENV(25, 40), PENV(D_O2_POS, 40, 25), P_RV_MIX, 40, END}},
+    {"HANDPAN DREAM", {W1(15, 60), W2(10, 20, 80), P_O2_SEMI, 12, PLK(105, 90), P_F1_CUT, 65, FENV(20, 70), PENV(D_O1_POS, -30, 60), P_CH_MIX, 40, P_RV_MIX, 85, P_RV_SIZE, 110, END}},
+    {"TEMPLE BELLS", {W1(15, 90), W2(5, 70, 60), P_O2_SEMI, 19, PLK(115, 100), P_F1_CUT, 90, PENV(D_O1_POS, -40, 80), P_RV_MIX, 95, P_RV_SIZE, 120, P_RV_SHIM, 30, END}},
+    {"GLASS HARMONICS", {W1(5, 80), W2(11, 60, 70), P_O2_SEMI, 12, PAD(40, 100), P_F1_CUT, 95, WL(0, LS_TRI, 15, D_O1_POS, 30), P_RV_MIX, 90, P_RV_SIZE, 115, END}},
+    {"BOWED METAL", {W1(8, 70), W2(5, 90, 60), P_O2_FINE, -12, PAD(60, 90), P_M1_MODE, MUT_MIRROR, P_M1_AMT, 40, P_F1_TYPE, F1_BP, P_F1_CUT, 70, P_F1_RES, 50, WL(0, LS_DRIFT, 20, D_MUT1, 40), P_RV_MIX, 80, END}},
+    {"BREATH PIPES", {W1(13, 40), W2(11, 30, 60), P_O2_SEMI, 12, PAD(50, 80), P_MX_NOISE, 30, P_NOISE_COL, 60, P_F1_CUT, 65, WL(0, LS_SINE, 40, D_O1_PITCH, 5), P_CH_MIX, 40, P_RV_MIX, 75, END}},
+    {"KALIMBA", {W1(9, 85), W2(10, 10, 50), PLK(80, 45), P_F1_CUT, 70, FENV(25, 35), PENV(D_O1_POS, 35, 20), P_DL_MIX, 30, P_DL_TIME, 3, P_RV_MIX, 45, END}},
+    {"STRING AND GLASS", {W1(8, 50), W2(5, 70, 70), P_O2_SEMI, 12, PAD(70, 100), P_F1_CUT, 70, WL(0, LS_TRI, 10, D_O2_POS, 40), P_CH_MIX, 60, P_RV_MIX, 90, P_RV_SIZE, 115, END}},
+    {"PLUCK CASCADE", {P_A_ON, 1, P_A_MODE, AM_UP, P_A_OCT, 2, P_A_DIV, 4, W1(9, 60), W2(15, 40, 40), P_O2_SEMI, 12, PLK(80, 60), P_F1_CUT, 70, FENV(20, 40), P_DL_MIX, 45, P_DL_MODE, DLM_PING, P_DL_FB, 55, P_RV_MIX, 70, END}},
+    {"BELL RAIN", {W1(15, 100), W2(5, 50, 50), P_O2_SEMI, 24, PLK(110, 90), P_F1_CUT, 95, PENV(D_O1_POS, -50, 70), P_DL_MIX, 40, P_DL_MODE, DLM_PING, P_RV_MIX, 85, P_RV_SIZE, 110, END}},
+    {"BOWED STRINGS", {W1(8, 45), W2(8, 70, 90), P_O2_FINE, 10, PAD(80, 90), P_M1_MODE, MUT_PWM, P_M1_AMT, 30, P_F1_CUT, 62, WL(0, LS_SINE, 25, D_MUT1, 25), P_CH_MIX, 70, P_RV_MIX, 80, END}},
+    {"PRESSURE PANS", {W1(15, 50), W2(10, 30, 70), P_O2_SEMI, 12, PLK(105, 90), P_F1_CUT, 60, P_PRESS_DST, D_CUT1, P_PRESS_AMT, 50, PENV(D_O1_POS, 25, 50), P_RV_MIX, 80, END}},
 #undef STR1
 #undef STR2
 #undef RES1
@@ -746,8 +722,7 @@ static const factory_t FACTORY[NFACTORY] = {
     {"SOFT MONO BASS", {P_V_MODE, VM_LEGATO, P_V_GLIDE, 40, ENG1(ENG_SAW, 30, 90, 0, 15), P_MX_O2, 0, P_MX_O3, 70,
                         P_O3_SEMI, -12, P_F1_TYPE, F1_LADDER, P_F1_CUT, 35, P_F1_RES, 40, P_F1_ENV, 35, P_E2 + E_DEC, 60,
                         P_E2 + E_SUS, 20, P_E1 + E_SUS, 115, P_E1 + E_REL, 30, P_RV_MIX, 15, END}},
-    {"WOODEN MALLETS", {P_O1_TABLE, ENG_RESO, P_O1_E1, 45, P_O1_E2, 0, P_O1_E3, 35, P_O1_POS, 28, P_MX_O2, 0, KEYS(70, 0, 70), P_F1_CUT, 110, P_DL_MIX, 25, P_DL_TIME, 4, P_DL_FB, 40,
-                        P_RV_MIX, 55, END}},
+    {"WOODEN MALLETS", {W1(10, 20), W2(14, 40, 50), P_O2_SEMI, 12, PLK(65, 40), P_F1_CUT, 55, FENV(30, 30), P_F1_VEL, 50, PENV(D_O2_POS, 40, 20), P_DL_MIX, 25, P_DL_TIME, 4, P_DL_FB, 40, P_RV_MIX, 40, END}},
     /* (0.12) DRUM KIT presets 65-72, odd noises and foley 73-80 */
 #define KIT(dec, snap, hum, tune) P_O1_TABLE, ENG_KIT, P_O1_E1, dec, P_O1_E2, snap, P_O1_E3, hum, P_O1_POS, tune, \
     P_MX_O2, 0, P_MX_DRIVE, 0, P_V_DRIFT, 0, P_F1_CUT, 127, P_F1_RES, 0, P_F1_ENV, 0, P_F1_KEY, 0, \
@@ -755,22 +730,15 @@ static const factory_t FACTORY[NFACTORY] = {
 #define LFO(n, sh, rate, dst, dep) P_L1 + 8 * (n) + L_SHAPE, sh, P_L1 + 8 * (n) + L_RATE, rate, \
     P_L1 + 8 * (n) + L_DEST, dst, P_L1 + 8 * (n) + L_DEPTH, dep
 #define ARP(mode, div, oct, chance) P_A_ON, 1, P_A_MODE, mode, P_A_DIV, div, P_A_OCT, oct, P_A_CHANCE, chance
-    {"909 KIT", {KIT(64, 64, 0, 64), P_RV_MIX, 15, P_RV_SIZE, 40, END}},
-    {"HAND DRUMS", {KIT(64, 50, 40, 64), P_RV_MIX, 35, P_RV_SIZE, 60, P_MX_SPREAD, 90, END}},
-    {"DEEP ROOM KIT", {KIT(85, 50, 20, 56), P_RV_MIX, 65, P_RV_SIZE, 100, P_RV_PRE, 20, P_RV_TONE, 45, END}},
-    {"LOFI BEATS", {KIT(55, 75, 25, 60), P_F1_CUT, 92, P_LO_BITS, 50, P_LO_RATE, 30, P_TP_WOW, 30, P_TP_SAT, 50,
-                    P_RV_MIX, 20, END}},
-    {"DUB PERCUSSION", {KIT(64, 60, 30, 64), P_DL_MIX, 60, P_DL_TIME, 3, P_DL_FB, 70, P_DL_TONE, 40, P_RV_MIX, 40,
-                        END}},
-    {"DRUM CIRCLE", {KIT(60, 50, 70, 64), ARP(AM_RANDOM, 3, 0, 75), P_A_LATCH, 1, P_A_SWING, 30, P_RV_MIX, 40,
-                     END}},
-    {"TABLA DREAMS", {KIT(95, 40, 45, 62), P_DL_MIX, 30, P_DL_TIME, 4, P_DL_FB, 45, P_RV_MIX, 70, P_RV_SIZE, 110,
-                      P_CH_MIX, 30, END}},
-    {"GHOST KIT", {KIT(110, 20, 30, 48), P_F1_TYPE, F1_LP24, P_F1_CUT, 72, P_DL_MIX, 40, P_DL_TIME, 5, P_DL_FB, 60,
-                   P_RV_MIX, 95, P_RV_SIZE, 122, END}},
-    {"RAIN ON GLASS", {P_O1_TABLE, ENG_RESO, P_O1_E1, 30, P_O1_E2, 0, P_O1_E3, 90, P_O1_POS, 120, P_MX_O2, 0,
-                       KEYS(40, 0, 40), ARP(AM_RANDOM, 5, 3, 35), P_A_LATCH, 1, P_V_VOICES, NVOICE, P_DL_MIX, 35,
-                       P_DL_TIME, 2, P_DL_FB, 40, P_RV_MIX, 70, P_RV_SIZE, 100, END}},
+    {"SCAN TIDES", {W1(3, 0), P_O1_SCAN, 40, W2(11, 50, 60), P_O2_SCAN, 25, PAD(70, 100), P_F1_CUT, 70, P_CH_MIX, 50, P_RV_MIX, 90, P_RV_SIZE, 115, END}},
+    {"GROWL SWEEP", {W1(4, 30), W2(12, 40, 50), P_O2_SEMI, -12, PAD(20, 60), P_F1_TYPE, F1_LADDER, P_F1_CUT, 45, P_F1_RES, 50, WL(0, LS_TRI, 20, D_O1_POS, 60), P_F1_LFO, 30, P_RV_MIX, 50, END}},
+    {"SYNC GLASS", {W1(5, 60), P_M1_MODE, MUT_SYNC, P_M1_AMT, 40, W2(11, 40, 60), PAD(40, 90), WL(0, LS_SINE, 15, D_MUT1, 45), P_F1_CUT, 80, P_DL_MIX, 30, P_RV_MIX, 80, END}},
+    {"BENT CHOIR", {W1(6, 50), P_M1_MODE, MUT_BEND, P_M1_AMT, 30, W2(2, 40, 70), P_O2_FINE, -9, PAD(80, 105), WL(0, LS_DRIFT, 10, D_MUT1, 40), P_CH_MIX, 60, P_RV_MIX, 95, P_RV_SIZE, 120, END}},
+    {"MIRROR ORGAN", {W1(7, 40), P_M1_MODE, MUT_MIRROR, P_M1_AMT, 50, W2(7, 70, 50), P_O2_SEMI, 12, PAD(10, 40), WL(1, LS_SINE, 50, D_O2_POS, 30), P_CH_MIX, 80, P_CH_RATE, 60, P_RV_MIX, 40, END}},
+    {"FOLDED BRASS", {W1(12, 50), P_M1_MODE, MUT_FOLD, P_M1_AMT, 20, W2(13, 40, 60), PAD(30, 60), P_E3 + E_ATK, 40, P_E3 + E_DEC, 80, P_E3 + E_SUS, 20, P_E3 + E_DEST, D_MUT1, P_E3 + E_AMT, 40, P_F1_CUT, 65, P_RV_MIX, 50, END}},
+    {"PWM DUSK", {W1(1, 30), P_M1_MODE, MUT_PWM, P_M1_AMT, 40, W2(1, 70, 80), P_O2_FINE, 12, PAD(60, 90), WL(0, LS_TRI, 18, D_MUT1, 40), P_F1_CUT, 60, P_CH_MIX, 60, P_RV_MIX, 80, END}},
+    {"CRUSHED HALO", {W1(11, 70), P_M1_MODE, MUT_CRUSH, P_M1_AMT, 35, W2(10, 40, 70), PAD(70, 100), WL(0, LS_DRIFT, 12, D_O1_POS, 40), P_F1_CUT, 70, P_RV_MIX, 95, P_RV_SIZE, 120, END}},
+    {"RAIN ON GLASS", {W1(5, 90), W2(15, 70, 50), P_O2_SEMI, 24, P_A_ON, 1, P_A_MODE, AM_RANDOM, P_A_OCT, 2, P_A_DIV, 5, PLK(60, 50), P_F1_CUT, 90, P_DL_MIX, 40, P_DL_MODE, DLM_PING, P_RV_MIX, 80, END}},
     {"RADIO STATIC", {ENG1(ENG_CHIP, 40, 0, 90, 20), P_MX_O2, 0, P_MX_NOISE, 60, P_F1_TYPE, F1_BP, P_F1_CUT, 75,
                       P_F1_RES, 70, LFO(0, LS_SH, 95, D_CUT1, 90), LFO(1, LS_DRIFT, 30, D_PITCH, 50), P_LO_BITS, 60,
                       P_LO_RATE, 50, SLOW(5, 30), P_RV_MIX, 25, END}},
@@ -780,14 +748,11 @@ static const factory_t FACTORY[NFACTORY] = {
     {"CREAKING HULL", {ENG1(ENG_PD, 90, 30, 0, 40), P_MX_O2, 0, P_O1_SEMI, -24, P_F1_TYPE, F1_BP, P_F1_CUT, 60,
                        P_F1_RES, 90, LFO(0, LS_DRIFT, 20, D_O1_POS, 100), LFO(1, LS_DRIFT, 15, D_PITCH, 30),
                        LFO(2, LS_DRIFT, 25, D_CUT1, 60), SLOW(60, 80), P_RV_MIX, 60, P_RV_SIZE, 90, END}},
-    {"BOWED SCRAP", {P_O1_TABLE, ENG_RESO, P_O1_E1, 100, P_O1_E2, 127, P_O1_E3, 110, P_O1_POS, 75, P_MX_O2, 0,
-                     P_MX_RING, 40, LFO(0, LS_DRIFT, 35, D_O1_POS, 70), LFO(1, LS_SH, 70, D_CUT1, 40),
-                     P_F1_TYPE, F1_HP, P_F1_CUT, 40, P_AMP_LVL, 50, SLOW(50, 90), P_RV_MIX, 75, P_RV_SIZE, 115, END}},
+    {"BOWED SCRAP", {W1(4, 80), P_M1_MODE, MUT_FOLD, P_M1_AMT, 50, W2(8, 60, 60), P_O2_FINE, -20, PAD(50, 80), P_F1_TYPE, F1_BP, P_F1_CUT, 60, P_F1_RES, 60, WL(0, LS_SH, 30, D_O1_POS, 50), P_RV_MIX, 70, END}},
     {"HOLLOW WIND", {P_MX_O1, 0, P_MX_O2, 0, P_MX_NOISE, 110, P_NOISE_COL, 50, P_F1_TYPE, F1_BP, P_F1_CUT, 60,
                      P_F1_RES, 95, P_F1_KEY, 127, LFO(0, LS_DRIFT, 25, D_CUT1, 90), LFO(1, LS_DRIFT, 15, D_LEVEL, 60),
                      SLOW(100, 110), P_RV_MIX, 80, P_RV_SIZE, 120, END}},
-    {"BROKEN MACHINE", {KIT(50, 90, 127, 64), ARP(AM_RANDOM, 5, 1, 60), P_A_LATCH, 1, MT(0, MS_RAND, D_PITCH, 40),
-                        P_LO_BITS, 80, P_LO_RATE, 60, P_DL_MIX, 30, P_DL_TIME, 0, P_DL_FB, 60, END}},
+    {"BROKEN MACHINE", {W1(3, 100), P_M1_MODE, MUT_CRUSH, P_M1_AMT, 70, W2(4, 50, 60), P_O2_SEMI, -7, PLK(60, 40), WL(0, LS_SH, 70, D_O1_PITCH, 20), P_DL_MIX, 40, P_DL_FB, 65, P_RV_MIX, 40, END}},
     {"BUBBLE STREAM", {P_O1_TABLE, 0, P_O1_POS, 0, P_MX_O2, 0, P_E3 + E_ATK, 0, P_E3 + E_DEC, 30, P_E3 + E_SUS, 0,
                        P_E3 + E_DEST, D_PITCH, P_E3 + E_AMT, -40, KEYS(50, 0, 40), ARP(AM_RANDOM, 4, 2, 65),
                        P_A_LATCH, 1, P_V_VOICES, NVOICE, P_DL_MIX, 30, P_DL_TIME, 1, P_RV_MIX, 60, END}},
@@ -806,10 +771,8 @@ static const factory_t FACTORY[NFACTORY] = {
     {"LID DRONE", {ENG1(ENG_SAW, 80, 60, 70, 25), P_O2_TABLE, 14, P_O2_POS, 30, P_O2_SEMI, 12, P_MX_O2, 45,
                    P_F1_TYPE, F1_LADDER, P_F1_CUT, 50, P_F1_RES, 15, P_F1_ENV, 0, LFO(0, LS_DRIFT, 8, D_CUT1, 40),
                    SLOW(98, 115), P_TP_WOW, 25, P_TP_SAT, 30, HALL(110, 127), P_RV_PRE, 25, END}},
-    {"BREATHING ORGAN", {ENG1(ENG_WIND, 35, 20, 30, 95), P_O2_TABLE, 7, P_O2_POS, 40, P_MX_O2, 50,
-                         SLOW(90, 108), P_CH_MIX, 50, P_CH_MODE, CHM_ENSEMBLE, HALL(95, 120), END}},
-    {"AIR PIPES", {P_AMP_LVL, 72, ENG1(ENG_WIND, 80, 70, 50, 30), P_MX_O2, 0, SLOW(60, 90), P_CH_MIX, 40, P_DL_MIX, 30,
-                   P_DL_TIME, 6, P_DL_FB, 50, HALL(90, 115), END}},
+    {"BREATHING ORGAN", {W1(7, 35), W2(11, 40, 50), P_O2_SEMI, 12, PAD(40, 80), P_MX_NOISE, 20, P_NOISE_COL, 50, WL(0, LS_SINE, 8, D_LEVEL, 20), P_CH_MIX, 50, P_RV_MIX, 70, END}},
+    {"AIR PIPES", {P_AMP_LVL, 80, W1(13, 20), W2(11, 20, 50), P_O2_SEMI, 12, PAD(60, 90), P_MX_NOISE, 40, P_NOISE_COL, 70, P_F1_CUT, 60, WL(0, LS_DRIFT, 15, D_O1_PITCH, 4), P_CH_MIX, 40, P_DL_MIX, 30, P_RV_MIX, 80, END}},
     {"FOGHORN CHOIR", {P_AMP_LVL, 70, ENG1(ENG_VOX, 30, 20, 70, 85), P_O2_TABLE, 6, P_O2_POS, 60, P_O2_SEMI, -12,
                        P_MX_O2, 60, LFO(0, LS_DRIFT, 6, D_O1_POS, 30), SLOW(98, 112), P_F1_CUT, 70, HALL(105, 125), END}},
     {"TIDAL CHORDS", {ENG1(ENG_CHORD, 30, 100, 40, 82), P_MX_O2, 0, P_F1_TYPE, F1_LADDER, P_F1_CUT, 55, P_F1_RES, 30,
@@ -824,24 +787,16 @@ static const factory_t FACTORY[NFACTORY] = {
     {"DISTANT STRINGS", {ENG1(ENG_SAW, 75, 0, 80, 35), P_MX_O2, 0, P_F1_TYPE, F1_LP24, P_F1_CUT, 58, P_F1_ENV, 0,
                          P_F2_TYPE, F2_HP, P_F2_CUT, 30, SLOW(95, 112), P_CH_MIX, 70, P_CH_MODE, CHM_ENSEMBLE,
                          HALL(110, 125), P_RV_PRE, 30, END}},
-    {"MEMORY TAPE", {ENG1(ENG_EP, 40, 30, 70, 30), P_MX_O2, 0, P_E1 + E_ATK, 0, P_E1 + E_DEC, 115, P_E1 + E_SUS, 40,
-                     P_E1 + E_REL, 105, P_TP_WOW, 70, P_TP_FLUT, 40, P_TP_SAT, 50, P_LO_RATE, 15, HALL(105, 124),
-                     P_DL_MIX, 30, P_DL_TIME, 6, P_DL_FB, 65, P_DL_MODE, DLM_PING, END}},
+    {"MEMORY TAPE", {W1(9, 40), W2(14, 30, 60), P_O2_FINE, -6, P_E1 + E_ATK, 0, P_E1 + E_DEC, 95, P_E1 + E_SUS, 30, P_E1 + E_REL, 70, P_F1_CUT, 60, FENV(20, 60), P_TP_WOW, 60, P_TP_FLUT, 30, P_TP_SAT, 30, P_LO_BITS, 20, P_CH_MIX, 40, P_RV_MIX, 70, END}},
     {"UNDERWATER HYMN", {P_AMP_LVL, 75, ENG1(ENG_ADD, 64, 0, 60, 55), P_O2_TABLE, 10, P_O2_POS, 20, P_MX_O2, 45,
                          P_F1_TYPE, F1_LADDER, P_F1_CUT, 42, P_F1_RES, 50, P_F1_ENV, 0, LFO(0, LS_TRI, 4, D_CUT1, 45),
                          LFO(1, LS_SINE, 20, D_PITCH, 4), SLOW(98, 115), HALL(115, 126), END}},
-    {"WINTER LIGHT", {P_AMP_LVL, 50, P_O1_TABLE, ENG_RESO, P_O1_E1, 110, P_O1_E2, 127, P_O1_E3, 70, P_O1_POS, 118,
-                      P_O2_TABLE, 11, P_O2_POS, 30, P_O2_SEMI, 12, P_MX_O2, 35, P_MX_O1, 90, SLOW(98, 115),
-                      LFO(0, LS_DRIFT, 10, D_O1_POS, 25), HALL(110, 126), P_RV_SHIM, 40, END}},
+    {"WINTER LIGHT", {W1(5, 60), W2(15, 50, 60), P_O2_SEMI, 12, PAD(70, 110), WL(0, LS_TRI, 10, D_O2_POS, 40), P_F1_CUT, 85, P_RV_MIX, 100, P_RV_SIZE, 125, P_RV_SHIM, 40, END}},
     {"HALO DRIFT", {ENG1(ENG_ADD, 10, 0, 90, 30), P_O2_TABLE, 11, P_O2_POS, 50, P_MX_O2, 40,
                     LFO(0, LS_DRIFT, 7, D_O2_POS, 50), LFO(1, LS_DRIFT, 5, D_PAN, 40), SLOW(98, 115), P_CH_MIX, 50,
                     HALL(112, 126), P_DL_MIX, 20, P_DL_TIME, 7, END}},
-    {"SUNKEN BELLS", {P_O1_TABLE, ENG_RESO, P_O1_E1, 115, P_O1_E2, 0, P_O1_E3, 50, P_O1_POS, 95, P_MX_O2, 0,
-                      P_E1 + E_ATK, 0, P_E1 + E_DEC, 120, P_E1 + E_SUS, 0, P_E1 + E_REL, 110, P_F1_CUT, 75,
-                      P_DL_MIX, 40, P_DL_TIME, 7, P_DL_FB, 70, P_DL_TONE, 35, HALL(115, 127), P_RV_PRE, 50, END}},
-    {"WIND OVER WATER", {P_AMP_LVL, 55, ENG1(ENG_WIND, 110, 40, 90, 10), P_O2_TABLE, 10, P_O2_POS, 10, P_O2_SEMI, 12,
-                         P_MX_O2, 30, LFO(0, LS_DRIFT, 6, D_CUT1, 40), P_F1_CUT, 75, SLOW(98, 115), HALL(108, 125),
-                         END}},
+    {"SUNKEN BELLS", {W1(15, 70), W2(11, 30, 70), P_O2_SEMI, -12, PLK(120, 110), P_F1_CUT, 50, PENV(D_O1_POS, -40, 90), P_CH_MIX, 50, P_RV_MIX, 100, P_RV_SIZE, 125, P_RV_TONE, 30, END}},
+    {"WIND OVER WATER", {P_AMP_LVL, 70, W1(11, 20), W2(10, 10, 60), P_O2_SEMI, 12, PAD(100, 120), P_MX_NOISE, 50, P_NOISE_COL, 80, P_F1_CUT, 50, WL(0, LS_DRIFT, 8, D_CUT1, 30), WL(1, LS_SINE, 6, D_O1_POS, 40), P_CH_MIX, 60, P_RV_MIX, 100, P_RV_SIZE, 120, END}},
     {"ETERNAL CHORD", {ENG1(ENG_CHORD, 50, 70, 20, 55), P_O2_TABLE, 14, P_O2_POS, 40, P_O2_SEMI, 12, P_O2_FINE, 6,
                        P_MX_O2, 35, P_F1_CUT, 62, P_F1_ENV, 0, LFO(0, LS_DRIFT, 5, D_CUT1, 30), SLOW(100, 115),
                        P_TP_WOW, 20, HALL(120, 127), P_RV_SHIM, 30, P_V_VOICES, 4, END}},
@@ -992,6 +947,12 @@ static void sound_defaults(void)
         weft_p[i] = PI[i].def;
 }
 
+static void tables_fix(void)             /* (0.17) a removed engine's TABLE to the table that stands in */
+{
+    weft_p[P_O1_TABLE] = (int8_t)eng_sub(weft_p[P_O1_TABLE]);
+    weft_p[P_O2_TABLE] = (int8_t)eng_sub(weft_p[P_O2_TABLE]);
+}
+
 static void load_all(void)
 {
     sound_rec_t r;
@@ -1023,7 +984,7 @@ static void load_all(void)
         sound_defaults();
         ui.preset = WEFT_BASE;           /* (nothing saved: the defaults, Chapmania's INIT) */
     }
-    dk_view();
+    tables_fix();
     user_migrate();
     {
         int k, s;
@@ -1113,7 +1074,7 @@ static void preset_recall(int i)
         weft_p[P_VIS_MODE + k] = vis[k];
     for (k = 0; k < NPARAM - P_MIDI_KEYS; k++)
         weft_p[P_MIDI_KEYS + k] = mch[k];
-    dk_view();
+    tables_fix();
     ui.edited = 0;
     ui.dirty = 1;
     preset_name(ui.preset, t);
@@ -1679,6 +1640,11 @@ static void cell_turn(int k, int e, int from_midi)
     if (!step)
         return;
     v = clamp(weft_p[p] + step, PI[p].lo, PI[p].hi);
+    if (p == P_O1_TABLE || p == P_O2_TABLE)   /* (0.17) past the engines taken out */
+        while (eng_sub(v) != v && v > PI[p].lo && v < PI[p].hi)
+            v += step > 0 ? 1 : -1;
+    if ((p == P_O1_TABLE || p == P_O2_TABLE) && eng_sub(v) != v)
+        v = weft_p[p];
     if (v == weft_p[p])
         return;
     weft_p[p] = (int8_t)v;
@@ -2170,7 +2136,7 @@ static void circ(int32_t cx, int32_t cy, int32_t rx, int32_t ry, uint16_t c)
 static float wrapf(float x) { return x - fm_floorf(x); }
 static void pic_engine(int o, int t, float pos, uint16_t c)
 {
-    float y[64], T = (float)(plat_ms() % 600000u) * 0.001f, s = weft_view.since;
+    float y[64], T = (float)(plat_ms() % 600000u) * 0.001f;
     float env = sounding() ? weft_view.env[0] : 0.0f, a = 0.2f + 0.8f * env;
     float e1 = (float)weft_p[o ? P_O2_E1 : P_O1_E1] / 127.0f, e2 = (float)weft_p[o ? P_O2_E2 : P_O1_E2] / 127.0f;
     float e3 = (float)weft_p[o ? P_O2_E3 : P_O1_E3] / 127.0f;
@@ -2190,40 +2156,6 @@ static void pic_engine(int o, int t, float pos, uint16_t c)
             y[i] = fm_sinf(6.2831853f * ph + pos * pos * 6.0f * a * fm_sinf(6.2831853f * (ph * ratio + T * 0.2f))) * 0.9f;
         }
         plot(y, 64, 100, 16, 130, 60, c);
-        break;
-    }
-    case ENG_PLUCK: {                    /* the string between its pegs, shaking as it was plucked */
-        float pk = 0.08f + 0.42f * e2, dec = fm_exp2f(-s * 3.0f / (0.2f + e1 * 3.0f)), amp = 18.0f * env * dec;
-        int32_t px = 16, py = 46;
-        for (i = 1; i <= 48; i++) {
-            float u = (float)i / 48.0f, v = 0.0f;
-            for (k = 1; k <= 5; k++)
-                v += fm_sinf(3.14159f * (float)k * u) * fm_sinf(3.14159f * (float)k * pk) / (float)(k * k)
-                     * fm_cosf(6.2831853f * wrapf(T * 1.7f * (float)k));
-            {
-                int32_t qx = 16 + i * 208 / 48, qy = 46 - (int32_t)(v * (amp + 1.5f) * 1.6f);
-                cv_line(px, py, qx, qy, c);
-                px = qx;
-                py = qy;
-            }
-        }
-        cv_rect(12, 40, 4, 13, C_GRAY);
-        cv_rect(224, 40, 4, 13, C_GRAY);
-        cv_rect(16 + (int32_t)(pk * 208.0f) - 1, 58, 3, 6, C_HI);
-        break;
-    }
-    case ENG_RESO: {                     /* four bars, each ringing at its partial; a ripple from the strike */
-        for (k = 0; k < 4; k++) {
-            float r = eng_res_ratio(pos, k), w = 150.0f / fm_sqrtf(r) + 10.0f;
-            float ring = env * fm_exp2f(-s * (1.0f + (float)k) / (0.3f + e1 * 2.0f));
-            int32_t dy = (int32_t)(fm_sinf(6.2831853f * wrapf(T * 2.0f * fm_sqrtf(r))) * 4.0f * ring);
-            int32_t x0 = 120 - (int32_t)(w * 0.5f), yy = 20 + k * 14 + dy;
-            cv_rect(x0, yy, (int32_t)w, 6, k ? C_GRAY : c);
-            cv_rect(x0 + (int32_t)(w * 0.22f), yy + 6, 2, 3, C_DIM);
-            cv_rect(x0 + (int32_t)(w * 0.78f), yy + 6, 2, 3, C_DIM);
-        }
-        if (s < 0.6f && env > 0.01f)
-            circ(120, 40, (int32_t)(s * 160.0f), (int32_t)(s * 50.0f), C_DIM);
         break;
     }
     case ENG_SAW:                        /* seven saws, drifting apart as far as POSITION spreads them */
@@ -2267,21 +2199,6 @@ static void pic_engine(int o, int t, float pos, uint16_t c)
         }
         cv_text(176, 40, &FONT_XS, eng_chord_name(pos), c);
         break;
-    case ENG_EP: {                       /* the tine, struck from below, swinging and settling */
-        float dec = fm_exp2f(-s * (0.4f + (1.0f - e3) * 3.0f)), sw = fm_cosf(6.2831853f * wrapf(T * 3.0f)) * 22.0f * env * dec;
-        int32_t px = 24, py = 46;
-        cv_rect(14, 36, 10, 20, C_GRAY);
-        for (i = 1; i <= 32; i++) {
-            float u = (float)i / 32.0f;
-            int32_t qx = 24 + i * 6, qy = 46 - (int32_t)(sw * u * u);
-            cv_line(px, py, qx, qy, c);
-            cv_line(px, py + 1, qx, qy + 1, c);
-            px = qx;
-            py = qy;
-        }
-        cv_rect(150, s < 0.08f ? 52 : 64, 16, 8, s < 0.08f ? C_HI : C_DIM);   /* (the hammer) */
-        break;
-    }
     case ENG_ADD:                        /* eight harmonics, each a bar, shimmering */
         for (k = 0; k < 8; k++) {
             float h = (float)(k + 1), br = pos * pos * 3.0f + 0.05f, am = fm_exp2f(-(h - 1.0f) / br * 1.5f), odd = (k & 1) ? 0.0f : 1.0f;
@@ -2311,49 +2228,6 @@ static void pic_engine(int o, int t, float pos, uint16_t c)
         plot(y, 64, 16, 14, 160, 62, c);
         for (k = 0; k < 5; k++)
             cv_text(190 + (k % 3) * 14, 20 + (k / 3) * 20, &FONT_XS, V[k], k == n ? c : C_DIM);
-        break;
-    }
-    case ENG_KIT: {                      /* the drum's head rippling from the hit; the 24 drums, the one played lit */
-        int d = weft_view.note % NDRUM;
-        cv_line(26, 40, 26, 66, C_GRAY);
-        cv_line(114, 40, 114, 66, C_GRAY);
-        circ(70, 66, 44, 10, C_DIM);
-        circ(70, 40, 44, 12, c);
-        for (k = 0; k < 3; k++) {
-            float r = s * 90.0f - (float)k * 12.0f;
-            if (r > 2.0f && r < 44.0f && env > 0.01f)
-                circ(70, 40, (int32_t)r, (int32_t)(r * 0.27f), k ? C_DIM : C_HI);
-        }
-        for (k = 0; k < NDRUM; k++)
-            cv_rect(132 + (k % 12) * 8, 54 + (k / 12) * 10, 6, 8, k == d && sounding() ? C_HI : C_DIM);
-        cv_text(132, 22, &FONT_XS, eng_drum_name(d), sounding() ? c : C_GRAY);
-        break;
-    }
-    case ENG_WIND: {                     /* a pipe, the breath streaming through it, wavering */
-        cv_rect(20, 30, 200, 2, C_GRAY);
-        cv_rect(20, 62, 200, 2, C_GRAY);
-        for (k = 0; k < 6; k++) {            /* holes */
-            cv_rect(70 + k * 24, 28, 8, 2, C_BLACK);
-            circ(74 + k * 24, 29, 4, 2, C_DIM);
-        }
-        for (k = 0; k < 3; k++) {            /* the air: lines streaming along, more breath, more wander */
-            int32_t px = 22, py = 46;
-            for (i = 1; i <= 40; i++) {
-                float u = (float)i / 40.0f;
-                float wv = fm_sinf(6.2831853f * (u * (2.0f + (float)k) - T * (0.6f + 0.2f * (float)k)))
-                           * (2.0f + 7.0f * a * (0.3f + e1) + 3.0f * e3 * fm_sinf(T * 1.3f + (float)k));
-                int32_t qx = 22 + i * 196 / 40, qy = 46 + (k - 1) * 6 + (int32_t)(wv * (1.0f - pos * 0.6f));
-                cv_line(px, py, qx, qy, k == 1 ? c : C_DIM);
-                px = qx;
-                py = qy;
-            }
-        }
-        if (env > 0.01f)                     /* the chiff: a puff at the mouth */
-            for (k = 0; k < 6; k++) {
-                float r = s * 120.0f + (float)k * 5.0f;
-                if (r < 40.0f && e2 > 0.05f)
-                    cv_rect(22 + (int32_t)r, 40 + (int32_t)(fm_sinf((float)k * 2.1f + T) * 8.0f), 2, 2, C_HI);
-            }
         break;
     }
     default: break;
@@ -3227,19 +3101,6 @@ void app_frame(void)
         }
         ui.redraw = 0;
         return;
-    }
-    {                                    /* (0.13) DRUM KIT's engine page: the drum just played is the one edited */
-        static float since_seen;
-        float sn = weft_view.since;
-        int pg2 = PAGES[ui.page].p[2];
-        if (sn < since_seen && (pg2 == P_O1_RATIO || pg2 == P_O2_RATIO)
-            && weft_p[pg2 == P_O2_RATIO ? P_O2_TABLE : P_O1_TABLE] == ENG_KIT
-            && weft_p[P_DK_SEL] != (int8_t)(weft_view.note % 24u)) {
-            weft_p[P_DK_SEL] = (int8_t)(weft_view.note % 24u);
-            dk_view();
-            ui.redraw |= 4;
-        }
-        since_seen = sn;
     }
     {                                    /* the moving pictures: 20 times a second while something sounds */
         uint8_t pic = PAGES[ui.page].pic;

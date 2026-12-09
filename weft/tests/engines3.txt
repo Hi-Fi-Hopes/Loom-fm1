@@ -1,4 +1,4 @@
-# Chapmania 0.11: CHORD, E-PIANO, ADDITIVE, FORMANT on oscillator 1 (eng22.wav .. eng25.wav)
+# Chapmania 0.11/0.17: CHORD, ADDITIVE, FORMANT, USER 1 on oscillator 1 (eng22.wav .. eng25.wav)
 wait 7600
 midi 9E 28 7F
 midi 8E 28 00
@@ -314,7 +314,7 @@ midi 8E 24 00
 wait 30
 midi BE 15 41
 wait 60
-expect p0 23
+expect p0 24
 midi 9E 24 7F
 midi 8E 24 00
 wait 30
@@ -516,7 +516,7 @@ midi 8E 24 00
 wait 30
 midi BE 15 41
 wait 60
-expect p0 24
+expect p0 25
 midi 9E 24 7F
 midi 8E 24 00
 wait 30
@@ -718,7 +718,7 @@ midi 8E 24 00
 wait 30
 midi BE 15 41
 wait 60
-expect p0 25
+expect p0 28
 midi 9E 24 7F
 midi 8E 24 00
 wait 30

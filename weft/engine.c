@@ -66,6 +66,19 @@ const char *eng_table_name(int t)
     default: return WT_NAME[t];
     }
 }
+/* (0.17) the engines taken out (the physical models went to the second FM-1) and the tables that stand in */
+int eng_sub(int t)
+{
+    t = (int)((uint32_t)t % NOSCT);
+    switch (t) {
+    case ENG_PLUCK: return 9;            /* STRING: TINE */
+    case ENG_RESO: return 15;            /* RESONATOR: CHIME */
+    case ENG_KIT: return 0;              /* DRUM KIT: BASIC */
+    case ENG_WIND: return 11;            /* WIND: HALO */
+    case ENG_EP: return 9;               /* E-PIANO: TINE */
+    default: return t;
+    }
+}
 const float ENG_RATIO[NRATIO] = {0.5f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 11.0f,
                                  13.0f, 1.414f, 2.76f, 5.4f};
 
@@ -77,97 +90,6 @@ static inline float fm_index(float pos, float hz, float ratio)
     float i = pos * pos * 8.0f, lim = (18000.0f / fm_maxf(hz, 20.0f) - 1.0f) / ratio - 1.0f;
     return fm_clampf(i, 0.0f, fm_maxf(lim, 0.0f));
 }
-/* STRING: a plucked string (Karplus-Strong). A line one period long, filled with a burst of noise at the pluck
- * (TONE: its brightness, PICK: where along the string, a comb), round and round through a soft low pass
- * (POSITION: the brightness it keeps) losing a little each time (DECAY). 1024 samples: down to ~43 Hz */
-#define PL_N 1024
-typedef struct { float lp, ex_lp; uint16_t w; uint8_t pluck; } pluck_t;
-static int16_t pl_buf[NVOICE][2][PL_N];
-static inline float pluck_run(pluck_t *s, int16_t *buf, float period, float bright, float loss)
-{
-    float rd = (float)s->w - period, u, y, a;
-    int i0;
-    if (rd < 0.0f)
-        rd += (float)PL_N;
-    i0 = (int)rd;
-    u = rd - (float)i0;
-    y = ((float)buf[i0 & (PL_N - 1)] + ((float)buf[(i0 + 1) & (PL_N - 1)] - (float)buf[i0 & (PL_N - 1)]) * u) * (1.0f / 32767.0f);
-    a = 0.5f + 0.5f * bright;            /* 0.5: the classic average, 1: no damping */
-    s->lp = a * y + (1.0f - a) * s->lp;
-    buf[s->w] = (int16_t)(fm_clampf(s->lp * loss, -1.0f, 1.0f) * 32767.0f);
-    s->w = (uint16_t)((s->w + 1) & (PL_N - 1));
-    return y * 1.2f;
-}
-static void pluck_excite(pluck_t *s, int16_t *buf, int period, float tone, float pick, float vel)
-{
-    int i;
-    float lp = 0.0f, a = 0.1f + 0.9f * tone * tone, pk = 0.08f + 0.42f * pick, mean = 0.0f;
-    if (period > PL_N - 2)
-        period = PL_N - 2;
-    for (i = 0; i < period; i++)         /* the string's shape at the pluck (a bend at PICK), its mean taken out */
-        mean += (float)i < pk * (float)period ? (float)i / (pk * (float)period)
-                                              : (float)(period - i) / ((1.0f - pk) * (float)period);
-    mean /= (float)period;
-    for (i = 0; i < period; i++) {       /* .. and a little of the pick's own noise (TONE: brighter, more) */
-        float tri = (float)i < pk * (float)period ? (float)i / (pk * (float)period)
-                                                  : (float)(period - i) / ((1.0f - pk) * (float)period);
-        lp += (noise() - lp) * a;
-        buf[(s->w + i) & (PL_N - 1)] = (int16_t)(fm_clampf(((tri - mean) * 1.2f + lp * tone * 0.8f) * vel, -1.0f, 1.0f) * 32767.0f);
-    }
-    s->w = (uint16_t)((s->w + period) & (PL_N - 1));
-    s->lp = 0.0f;
-}
-
-/* RESONATOR: noise, struck or blown (EXCITE: a strike's short burst .. a bow's or breath's steady noise), rings
- * four tuned partials. POSITION morphs their tuning: string, wood bar, handpan, bell, glass. DECAY: how long they
- * ring (the higher ones shorter), BRIGHT: how loud the higher ones are */
-#define NRES 4
-#define RES_GAIN 0.4f
-typedef struct { float y1[NRES], y2[NRES], ex; uint8_t strike; } reso_t;
-static const float RES_SET[5][NRES] = {{1.0f, 2.0f, 3.0f, 4.0f}, {1.0f, 3.93f, 9.54f, 16.1f},
-                                       {1.0f, 2.0f, 2.98f, 4.21f}, {1.0f, 2.76f, 5.40f, 8.93f},
-                                       {1.0f, 1.59f, 2.14f, 2.65f}};
-typedef struct { float a1[NRES], a2[NRES], g[NRES]; } reso_c;
-static void reso_coefs(reso_c *c, float hz, float pos, float decay, float bright)
-{
-    int k;
-    float fp = pos * 3.999f, u;
-    int s = (int)fp;
-    u = fp - (float)s;
-    for (k = 0; k < NRES; k++) {
-        float r = RES_SET[s][k] + (RES_SET[s + 1][k] - RES_SET[s][k]) * u, f = hz * r, t60, rr, w;
-        if (f > 18000.0f) {
-            c->a1[k] = c->a2[k] = c->g[k] = 0.0f;
-            continue;
-        }
-        t60 = (0.05f + decay * decay * 12.0f) / (1.0f + (float)k * 1.5f * (1.0f - decay * 0.5f));
-        rr = fm_exp2f(-9.97f / (t60 * WEFT_SR));          /* -60 dB over t60 */
-        w = 6.2831853f * f * INV_SR;
-        c->a1[k] = 2.0f * rr * fm_cosf(w);
-        c->a2[k] = rr * rr;
-        c->g[k] = fm_sinf(w) * RES_GAIN * fm_exp2f(-(1.6f - 1.5f * bright) * fm_log2f((float)(k + 1)));
-    }
-}
-static inline float reso_run(reso_t *s, const reso_c *c, float x)
-{
-    int k;
-    float out = 0.0f;
-    for (k = 0; k < NRES; k++) {
-        float y = c->g[k] * x + c->a1[k] * s->y1[k] - c->a2[k] * s->y2[k];
-        s->y2[k] = s->y1[k];
-        s->y1[k] = y;
-        out += y;
-    }
-    return out;
-}
-
-static inline float reso_out(reso_t *s, const reso_c *c, float excite)   /* a strike's burst, a bow's steady noise */
-{
-    float x = noise() * (s->ex + excite * excite * 0.25f);
-    s->ex *= 0.9965f;                    /* (the burst: ~6 ms) */
-    return reso_run(s, c, x) * 0.5f;
-}
-
 /* (0.15.5) a sine by table: 2048 points a turn, read between two (error under 1.2e-6, as small as fm_sinf's own).
  * On the FM-1 a sine worked out sample by sample (a range reduction and a 13th-degree polynomial, each step waiting
  * on the last) cost the newer engines most of their time; a table read is a few steps. The argument is in turns. */
@@ -394,14 +316,6 @@ static const float VOWEL[5][3][2] = {      /* Hz, gain: A E I O U */
     {{800.0f, 1.0f}, {1150.0f, 0.5f}, {2900.0f, 0.025f}}, {{350.0f, 1.0f}, {2000.0f, 0.1f}, {2800.0f, 0.18f}},
     {{270.0f, 1.0f}, {2140.0f, 0.25f}, {2950.0f, 0.05f}}, {{450.0f, 1.0f}, {800.0f, 0.28f}, {2830.0f, 0.08f}},
     {{325.0f, 1.0f}, {700.0f, 0.16f}, {2700.0f, 0.02f}}};
-float eng_res_ratio(float pos, int k)    /* (the picture) RESONATOR's partial k, as POSITION tunes it */
-{
-    float fp = fm_clampf(pos, 0.0f, 1.0f) * 3.999f, u;
-    int st = (int)fp;
-    u = fp - (float)st;
-    k &= 3;
-    return RES_SET[st][k] + (RES_SET[st + 1][k] - RES_SET[st][k]) * u;
-}
 float eng_chord_ratio(float pos, int k)  /* (the picture) CHORD's voice k */
 {
     int i = (int)(pos * (float)NCHORD);
@@ -462,14 +376,6 @@ static void misc_coefs(misc_c *c, misc_t *s, int t, float pos, const float *ep, 
         }
         break;
     }
-    case ENG_EP:
-        c->a = (0.5f + pos * 4.5f) * (1.0f + ep[1] * 1.5f * (s->nz - 0.5f));   /* (nz: the note's velocity, at the hit) */
-        c->b = 0.4f + (1.0f - ep[2]) * 6.0f;
-        c->c = pos * 0.35f;
-        c->sub = ep[0] * 0.5f;
-        c->rc[0] = fm_exp2f(-c->b * INV_SR);   /* (0.15.5) the strike's and the tine's decay, a sample's step */
-        c->rc[1] = fm_exp2f(-22.0f * INV_SR);
-        break;
     case ENG_ADD: {
         int k;
         float tot = 0.0f, bright = pos * pos * 3.0f + 0.05f;
@@ -534,24 +440,6 @@ static void misc_coefs(misc_c *c, misc_t *s, int t, float pos, const float *ep, 
         }
         break;
     }
-    case ENG_WIND: {
-        int k;
-        static const float HG[3] = {1.0f, 0.45f, 0.2f};
-        c->a = pos * 0.8f;                   /* POSITION: air .. tone */
-        c->b = 0.15f + ep[0] * 1.2f;         /* BREATH */
-        c->c = ep[1] * 3.0f;                 /* CHIFF */
-        c->det = ep[2] * 1.5f;               /* FLUTTER: a slow wander, moved on once a block */
-        s->aux += (noise() - s->aux) * 0.0128f;
-        c->sub = s->aux * c->det;
-        for (k = 0; k < 3; k++) {
-            float f = fm_minf(hz * (float)(k + 1), 16000.0f), bw = f * 0.02f + 15.0f;
-            float r = fm_exp2f(-3.14159265f * bw * INV_SR * 1.442695f), w = 6.2831853f * f * INV_SR;
-            c->f[3 * k] = 2.0f * r * fm_cosf(w);
-            c->f[3 * k + 1] = r * r;
-            c->f[3 * k + 2] = (1.0f - r) * HG[k] * 6.0f * (1.0f - pos * 0.6f);
-        }
-        break;
-    }
     default:
         c->a = pos < 0.25f ? 0.125f : pos < 0.5f ? 0.25f : pos < 0.75f ? 0.5f : 0.75f;
         c->b = ep[0] >= 0.99f ? 127.0f : fm_exp2f(1.0f + ep[0] * 6.0f);   /* 2 .. 128 steps */
@@ -566,13 +454,11 @@ void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o)
 {
     int i;
     float ratio = ENG_RATIO[(uint32_t)weft_p[o ? P_O2_RATIO : P_O1_RATIO] % NRATIO];
-    t = (int)((uint32_t)t % NOSCT);
+    t = eng_sub(t);
     for (i = 0; i < n; i++) {
         float ph = (float)i / (float)n;
         float fm = mode == MUT_FM ? fm_sinf(6.2831853f * ph) : 0.0f, s;
-        if (t == ENG_KIT) {              /* a hit: a falling sine, dying away */
-            s = fm_sinf(6.2831853f * (ph * 3.0f + (1.0f - fm_exp2f(-ph * 6.0f)) * 1.5f)) * fm_exp2f(-ph * 4.0f);
-        } else if (t >= ENG_U1) {        /* (0.16) a user wave: as a wavetable */
+        if (t >= ENG_U1) {        /* (0.16) a user wave: as a wavetable */
             s = uw_read(t - ENG_U1, 0, pos, mutate(ph, mode, amt, fm));
         } else if (t >= ENG_SAW) {       /* one cycle of it, run (the supersaw's saws in step) */
             static misc_t st;
@@ -584,8 +470,6 @@ void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o)
                     st.ph[k] = 0.0f;
                 for (k = 0; k < 16; k++)
                     st.q[k] = 0.0f;
-                if (t == ENG_EP)             /* (the strike, as at a note's start) */
-                    st.q[0] = st.q[1] = 1.0f;
                 st.aux = st.nz = 0.0f;
             }
             for (k = 0; k < 3; k++)
@@ -594,18 +478,6 @@ void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o)
             if (t == ENG_SAW)
                 c.det = 0.0f;
             s = misc_run_f(&st, &c, t, 1.0f / (float)n);
-        } else if (t == ENG_PLUCK) {     /* the string at its pluck: a bend at PICK */
-            float pk = 0.08f + 0.42f * u7(weft_p[o ? P_O2_E2 : P_O1_E2]);
-            s = ph < pk ? ph / pk : (1.0f - ph) / (1.0f - pk);
-            s = (s * 2.0f - 1.0f) * (0.3f + 0.7f * pos);
-        } else if (t == ENG_RESO) {      /* its four partials, as POSITION tunes them */
-            float fp = pos * 3.999f, u;
-            int st = (int)fp, k;
-            u = fp - (float)st;
-            s = 0.0f;
-            for (k = 0; k < NRES; k++)
-                s += fm_sinf(6.2831853f * ph * (RES_SET[st][k] + (RES_SET[st + 1][k] - RES_SET[st][k]) * u)) / (float)(k + 1);
-            s *= 0.55f;
         } else if (t == ENG_FM) {        /* one cycle, the modulator in step (no feedback: a picture) */
             float mp = mutate(ph, mode, amt, fm);
             s = fm_sinf(6.2831853f * mp + pos * pos * 8.0f * fm_sinf(6.2831853f * ph * (ratio < 1.0f ? 1.0f : fm_floorf(ratio))));
@@ -676,108 +548,6 @@ static inline float ladder(svf_t *a, svf_t *b, const ladder_c *c, float x)
 }
 static inline float g_of(float hz) { return fm_tanf(3.14159265f * fm_clampf(hz, 10.0f, 19000.0f) * INV_SR); }
 
-/* ----------------------------------------------------------- DRUM KIT --- */
-/* the note picks the drum, 24 over two octaves (C3-B3: an electronic kit; C4-B4: hand drums), again every two
- * octaves. TONE: a sine and an overtone, their pitch falling (or rising) from the hit, and band-passed noise and a
- * click; METAL: six square waves at clashing ratios, high-passed (hats, ride), or two (BELL: a cowbell); CLAP: noise
- * in three quick bursts then a tail; SHAKE: noise with a soft attack. POSITION tunes the kit (+-12 semitones),
- * DECAY stretches or shortens it, SNAP the noise and click, HUMAN changes each hit's tuning and level a little */
-enum { DR_TONE, DR_METAL, DR_BELL, DR_CLAP, DR_SHAKE };
-typedef struct {
-    uint8_t type;
-    float f0, ratio, b2, pamt, pdec, bdec, namt, ndec, nf, nk, click;
-} drum_t;
-static const drum_t DRUMS[NDRUM] = {
-    {DR_TONE, 50.0f, 1.5f, 0.0f, 4.0f, 0.12f, 0.55f, 0.05f, 0.02f, 3000.0f, 1.4f, 0.5f},      /* KICK */
-    {DR_TONE, 480.0f, 3.5f, 0.7f, 0.3f, 0.01f, 0.05f, 0.4f, 0.015f, 2500.0f, 0.8f, 0.6f},     /* RIM */
-    {DR_TONE, 185.0f, 1.76f, 0.6f, 0.5f, 0.03f, 0.18f, 0.9f, 0.28f, 5000.0f, 1.6f, 0.3f},     /* SNARE */
-    {DR_CLAP, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.2f, 0.35f, 1100.0f, 0.9f, 0.0f},          /* CLAP */
-    {DR_TONE, 95.0f, 1.5f, 0.15f, 0.6f, 0.15f, 0.6f, 0.12f, 0.05f, 1500.0f, 1.2f, 0.2f},      /* LOW TOM */
-    {DR_TONE, 135.0f, 1.5f, 0.15f, 0.6f, 0.15f, 0.5f, 0.12f, 0.05f, 1800.0f, 1.2f, 0.2f},     /* MID TOM */
-    {DR_METAL, 410.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.08f, 0.5f, 0.06f, 7500.0f, 1.2f, 0.0f},      /* CLOSED HAT */
-    {DR_TONE, 190.0f, 1.5f, 0.15f, 0.6f, 0.15f, 0.45f, 0.12f, 0.05f, 2200.0f, 1.2f, 0.2f},    /* HIGH TOM */
-    {DR_METAL, 410.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.6f, 0.5f, 0.5f, 7500.0f, 1.2f, 0.0f},        /* OPEN HAT */
-    {DR_METAL, 330.0f, 0.0f, 0.0f, 0.0f, 0.0f, 2.2f, 0.6f, 1.6f, 5000.0f, 1.0f, 0.0f},        /* RIDE */
-    {DR_BELL, 540.0f, 1.48f, 0.0f, 0.0f, 0.0f, 0.35f, 0.0f, 0.1f, 800.0f, 0.7f, 0.0f},        /* COWBELL */
-    {DR_TONE, 42.0f, 1.5f, 0.0f, 1.5f, 0.2f, 2.5f, 0.02f, 0.02f, 2000.0f, 1.4f, 0.2f},        /* SUB BOOM */
-    {DR_TONE, 70.0f, 2.3f, 0.2f, 0.8f, 0.04f, 0.4f, 0.25f, 0.03f, 800.0f, 1.2f, 0.3f},        /* DJEMBE BASS */
-    {DR_TONE, 390.0f, 1.9f, 0.5f, 0.3f, 0.01f, 0.07f, 1.0f, 0.08f, 2200.0f, 0.6f, 0.6f},      /* DJEMBE SLAP */
-    {DR_TONE, 260.0f, 1.6f, 0.35f, 0.15f, 0.02f, 0.25f, 0.3f, 0.03f, 1500.0f, 0.9f, 0.3f},    /* DJEMBE TONE */
-    {DR_TONE, 330.0f, 2.1f, 0.4f, 0.25f, 0.01f, 0.06f, 0.9f, 0.06f, 1800.0f, 0.6f, 0.5f},     /* CONGA SLAP */
-    {DR_TONE, 180.0f, 1.59f, 0.25f, 0.12f, 0.03f, 0.45f, 0.2f, 0.02f, 1200.0f, 1.0f, 0.3f},   /* CONGA LOW */
-    {DR_TONE, 240.0f, 1.59f, 0.25f, 0.12f, 0.03f, 0.4f, 0.2f, 0.02f, 1500.0f, 1.0f, 0.3f},    /* CONGA HIGH */
-    {DR_TONE, 330.0f, 1.59f, 0.2f, 0.12f, 0.02f, 0.22f, 0.25f, 0.02f, 2500.0f, 1.0f, 0.4f},   /* BONGO LOW */
-    {DR_TONE, 460.0f, 1.59f, 0.2f, 0.12f, 0.02f, 0.17f, 0.25f, 0.02f, 3000.0f, 1.0f, 0.4f},   /* BONGO HIGH */
-    {DR_TONE, 520.0f, 2.0f, 0.5f, 0.05f, 0.02f, 0.8f, 0.3f, 0.02f, 3000.0f, 1.0f, 0.4f},      /* TABLA NA */
-    {DR_TONE, 85.0f, 2.0f, 0.15f, -0.25f, 0.25f, 0.9f, 0.1f, 0.03f, 600.0f, 1.2f, 0.2f},      /* TABLA GE */
-    {DR_SHAKE, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.12f, 7000.0f, 1.0f, 0.0f},         /* SHAKER */
-    {DR_TONE, 110.0f, 1.5f, 0.1f, -0.4f, 0.15f, 0.6f, 0.05f, 0.02f, 400.0f, 1.3f, 0.0f}};     /* UDU */
-const char *eng_drum_name(int d)
-{
-    static const char *const N[NDRUM] = {"KICK", "RIM", "SNARE", "CLAP", "LOW TOM", "MID TOM", "CLOSED HAT",
-                                         "HIGH TOM", "OPEN HAT", "RIDE", "COWBELL", "SUB BOOM", "DJEMBE BASS",
-                                         "DJEMBE SLAP", "DJEMBE TONE", "CONGA SLAP", "CONGA LOW", "CONGA HIGH",
-                                         "BONGO LOW", "BONGO HIGH", "TABLA NA", "TABLA GE", "SHAKER", "UDU"};
-    return N[(uint32_t)d % NDRUM];
-}
-static const float DR_GAIN[NDRUM] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 12.0f, 1.0f, 8.0f, 4.0f, 1.0f, 1.0f,
-                                     1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 2.5f, 1.0f};
-static const float HAT_R[6] = {1.0f, 1.483f, 1.800f, 2.546f, 2.630f, 3.897f};   /* (an analogue kit's six) */
-typedef struct { float f, bm, nm, pm, cm, cm3, g, k, namt, click, hum, gain; int key; } kit_c;
-typedef struct {
-    float ph[6], be, ne, pe, ce, ic1, ic2, var, lvl, vel;
-    int32_t t;
-    uint8_t hit, drum, choke, cdrum;
-    int8_t cpk;                          /* (the drum's own tuning and level, packed: P_DK) */
-    float cpos, cep[3];                  /* what its set-up (c) was worked out for */
-    kit_c c;
-} kit_t;
-static __attribute__((noinline)) int kit_quiet(kit_t *s, int on)   /* (once a block) its drum died away; tiny values let go */
-{
-    if (!on)
-        return 1;
-    if (s->hit || s->be > 1e-3f || s->ne > 1e-3f || (s->ce > 1e-3f && s->t > 1000) || s->t < 2000)
-        return 0;
-    s->be = s->ne = s->pe = s->ce = s->ic1 = s->ic2 = 0.0f;
-    return 1;
-}
-static __attribute__((noinline)) void kit_prep(kit_t *s, float pos, const float *ep)
-{                                        /* (once a block: worked out again only when something changed) */
-    kit_c *c = &s->c;
-    int8_t pk = weft_p[P_DK + s->drum % NDRUM];
-    if (s->cdrum == s->drum + 1u && s->cpk == pk && s->cpos == pos && s->cep[0] == ep[0] && s->cep[1] == ep[1]
-        && s->cep[2] == ep[2])
-        return;
-    s->cpk = pk;
-    s->cdrum = (uint8_t)(s->drum + 1u);
-    s->cpos = pos;
-    s->cep[0] = ep[0];
-    s->cep[1] = ep[1];
-    s->cep[2] = ep[2];
-    const drum_t *d = &DRUMS[s->drum % NDRUM];
-    float tune = fm_exp2f((pos - 0.5f) * 2.0f), ds = fm_exp2f((ep[0] - 0.5f) * 4.0f), snap = ep[1] * 2.0f;
-    c->f = d->f0 * tune;
-    c->bm = d->bdec > 0.0f ? fm_exp2f(-9.97f / (d->bdec * ds * WEFT_SR)) : 0.0f;
-    c->nm = fm_exp2f(-9.97f / (d->ndec * ds * WEFT_SR));
-    c->pm = d->pdec > 0.0f ? fm_exp2f(-9.97f / (d->pdec * WEFT_SR)) : 0.0f;
-    c->cm = fm_exp2f(-9.97f / (0.004f * WEFT_SR));
-    c->g = g_of(d->nf * fm_sqrtf(tune));
-    c->k = d->nk;
-    c->namt = d->namt * (d->type == DR_TONE ? snap : 0.5f + 0.5f * snap);
-    c->click = d->click * snap;
-    c->hum = ep[2];
-    c->cm3 = fm_exp2f(-9.97f / (0.012f * WEFT_SR));
-    c->gain = DR_GAIN[s->drum % NDRUM] * 0.32f;   /* (0.12.1: under the master's soft clip) */
-    {                                    /* (0.13) the drum's own tuning and level */
-        static const float LV[10] = {0.0f, 0.158f, 0.251f, 0.355f, 0.501f, 0.631f, 0.794f, 1.0f, 1.259f, 1.585f};
-        int v = pk + 125, st = v / 10 - 12;
-        float tf = fm_exp2f((float)st * (1.0f / 12.0f));
-        c->f *= tf;
-        c->g = g_of(d->nf * fm_sqrtf(tune * tf));
-        c->gain *= LV[(v % 10 + 10) % 10];
-    }
-}
-
 /* ---------------------------------------------------------- envelopes --- */
 /* delay, attack (linear), hold, decay and release (exponential), stepped once a sub-block */
 enum { ENV_IDLE, ENV_DLY, ENV_ATK, ENV_HOLD, ENV_DEC, ENV_SUS, ENV_REL };
@@ -846,10 +616,7 @@ typedef struct {
     float vel, pitch, pitch_target;      /* pitch in semitones (MIDI note numbers), glided */
     float ph1, ph2, ph3;
     fmop_t fmo[2];                       /* the FM engine's modulators */
-    pluck_t pl[2];                       /* STRING's */
-    reso_t rs[2];                        /* RESONATOR's */
     misc_t ms[2];                        /* SUPERSAW's, PHASE's, CHIP's */
-    kit_t kt[2];                         /* DRUM KIT's */
     float out1, out2, out3;              /* last samples (the FM mutators) */
     float scan_ph[2];                    /* each wavetable's own slow scan */
     float ncol;                          /* the noise's colour filter */
@@ -929,25 +696,12 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
         v->age = ++age_clock;
         v->gate_left = gate;
         v->vel = vel;
-        v->pl[0].pluck = v->pl[1].pluck = 1;   /* (a string plucked, a resonator struck, at every note) */
-        v->rs[0].strike = v->rs[1].strike = 1;
-        v->ms[0].hit = v->ms[1].hit = 1;   /* (E-PIANO's strike: its time from 0, its velocity kept) */
+        v->ms[0].hit = v->ms[1].hit = 1;
         v->ms[0].nz = v->ms[1].nz = vel;
         v->ms[0].t = v->ms[1].t = -1.0f;   /* (ADDITIVE's stretch ratios: work them out afresh) */
         weft_view.since = 0.0f;
         weft_view.vel = vel;
         weft_view.note = (uint8_t)note;
-        for (e = 0; e < 2; e++) {        /* DRUM KIT: the drum this key plays; a closed hat cuts an open one */
-            v->kt[e].hit = 1;
-            v->kt[e].vel = vel;
-            v->kt[e].drum = (uint8_t)((unsigned)note % NDRUM);
-        }
-        if ((unsigned)note % NDRUM == 6u)
-            for (e = 0; e < NVOICE; e++)
-                if (vc[e].note >= 0 && (unsigned)vc[e].note % NDRUM == 8u) {
-                    vc[e].kt[0].choke = 1;
-                    vc[e].kt[1].choke = 1;
-                }
         v->rnd = noise();
         v->press = 0.0f;
         v->ch = start_ch;
@@ -963,9 +717,9 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
             for (e = 0; e < NENV; e++)
                 v->env[e].lvl = 0.0f;
             v->amp_prev = 0.0f;
-            for (e = 0; e < 8; e++) {    /* (the supersaw's saws start anywhere; WIND's pipe at rest) */
-                v->ms[0].ph[e] = weft_p[P_O1_TABLE] == ENG_WIND ? 0.0f : wrap1(noise());
-                v->ms[1].ph[e] = weft_p[P_O2_TABLE] == ENG_WIND ? 0.0f : wrap1(noise());
+            for (e = 0; e < 8; e++) {    /* (the supersaw's saws start anywhere) */
+                v->ms[0].ph[e] = wrap1(noise());
+                v->ms[1].ph[e] = wrap1(noise());
             }
             v->scan_ph[0] = (float)(rng & 1023u) * (1.0f / 1024.0f);
             v->scan_ph[1] = (float)((rng >> 10) & 1023u) * (1.0f / 1024.0f);
@@ -1800,9 +1554,7 @@ static void voice_mods(const voice_t *x, float *md)
 
 typedef struct {        /* (0.13.2) a voice's sub-block, for voice_block */
     float inc1, inc2, inc3, l1, l2, l3, ring, ma1, ma2, rat1, rat2, fb1, fb2, ix1, ix2, p1, p2, lvl_n, ncol, drive, drive_n, g1, k1, g2, f2_k, a0, da, pan;
-    float per[2], loss[2], eo1[2];
-    int v, s1, s2, w3, m1, m2, t1, t2, mip1, mip2, f1_open, f1t, f2t, route;
-    reso_c rc[2];
+    int v, s1, s2, w3, m1, m2, t1, t2, mip1, mip2, f1t, f2t, route;
     misc_c mc[2];
 } vb_t;
 
@@ -1836,8 +1588,7 @@ static void voice_sub(int v, const eb_t *g, int32_t *lr, uint32_t j, uint32_t m,
     voice_t *x = &vc[v];
     float md[ND], l1, l2, l3, a0, a1, da, pitch, inc1, inc2, inc3, p1, p2, ma1, ma2, g1, g2, oct, pan, lvl_n;
     int mip1, mip2;
-    float ix1 = 0.0f, ix2 = 0.0f, hz1 = 0.0f, hz2 = 0.0f, per[2] = {0}, loss[2] = {0};
-    reso_c rc[2];
+    float ix1 = 0.0f, ix2 = 0.0f, hz1 = 0.0f, hz2 = 0.0f;
     misc_c mc[2];
     int o;
     if (x->env[0].stage == ENV_IDLE)
@@ -1896,29 +1647,12 @@ static void voice_sub(int v, const eb_t *g, int32_t *lr, uint32_t j, uint32_t m,
         ix1 = fm_index(p1, hz1, rat1);
     if (t2 == ENG_FM)
         ix2 = fm_index(p2, hz2, rat2);
-    for (o = 0; o < 2; o++) {        /* STRING and RESONATOR: their block's set-up */
+    for (o = 0; o < 2; o++) {        /* the engines' block's set-up */
         int t = o ? t2 : t1;
         float hz = o ? hz2 : hz1, pp = o ? p2 : p1;
         const float *ep = &eo[o][0];
-        if (t == ENG_PLUCK) {
-            per[o] = fm_clampf(WEFT_SR / fm_maxf(hz, 20.0f), 2.0f, (float)(PL_N - 3));
-            per[o] -= (0.5f - 0.5f * pp) / (0.5f + 0.5f * pp);   /* (the loop filter's own delay: (1-a)/a) */
-            loss[o] = fm_exp2f(-9.97f / ((0.15f + ep[0] * ep[0] * 14.0f) * WEFT_SR));   /* a sample's share of -60 dB */
-            if (x->pl[o].pluck) {
-                x->pl[o].pluck = 0;
-                pluck_excite(&x->pl[o], pl_buf[v][o], (int)(per[o] + 0.5f), ep[2], ep[1], 0.4f + 0.6f * x->vel);
-            }
-        } else if (t == ENG_KIT) {
-            kit_prep(&x->kt[o], pp, ep);
-        } else if (t >= ENG_SAW && t < ENG_U1) {
+        if (t >= ENG_SAW && t < ENG_U1)
             misc_coefs(&mc[o], &x->ms[o], t, pp, ep, hz);
-        } else if (t == ENG_RESO) {
-            reso_coefs(&rc[o], hz, pp, ep[0], ep[2]);
-            if (x->rs[o].strike) {
-                x->rs[o].strike = 0;
-                x->rs[o].ex = 0.4f + 0.6f * x->vel;
-            }
-        }
     }
     if (v == newest) {
         weft_view.pos[0] = p1;
@@ -1927,9 +1661,6 @@ static void voice_sub(int v, const eb_t *g, int32_t *lr, uint32_t j, uint32_t m,
     oct = f1_cut + f1_env * x->env[1].lvl + f1_key * (pitch - 60.0f) + f1_lfo * lfo_out[0] + f1_vel * (x->vel - 1.0f)
           + md[D_CUT1] * 5.0f;
     g1 = g_of(20.0f * fm_exp2f(oct));
-    f1_open = (t1 == ENG_KIT || t2 == ENG_KIT) && (f1t == F1_LP12 || f1t == F1_LP24) && oct > 9.7f;
-    if (f1_open)
-        x->f1a = x->f1b = (svf_t){0.0f, 0.0f};
     {
         float k1 = fm_clampf(f1_k - md[D_RES1] * 1.5f, 0.04f, 2.0f);
         oct = f2_cut + f2_env * x->env[1].lvl + f2_key * (pitch - 60.0f) + md[D_CUT2] * 5.0f;
@@ -1983,25 +1714,13 @@ static void voice_sub(int v, const eb_t *g, int32_t *lr, uint32_t j, uint32_t m,
             vb.t2 = t2;
             vb.mip1 = mip1;
             vb.mip2 = mip2;
-            vb.f1_open = f1_open;
             vb.f1t = f1t;
             vb.f2t = f2t;
             vb.route = route;
-            vb.per[0] = per[0]; vb.per[1] = per[1]; vb.loss[0] = loss[0]; vb.loss[1] = loss[1];
-            vb.eo1[0] = eo[0][1]; vb.eo1[1] = eo[1][1];
-            if (t1 == ENG_RESO) vb.rc[0] = rc[0];
-            if (t2 == ENG_RESO) vb.rc[1] = rc[1];
-            if (t1 >= ENG_SAW && t1 != ENG_KIT && t1 < ENG_U1) vb.mc[0] = mc[0];
-            if (t2 >= ENG_SAW && t2 != ENG_KIT && t2 < ENG_U1) vb.mc[1] = mc[1];
+            if (t1 >= ENG_SAW && t1 < ENG_U1) vb.mc[0] = mc[0];
+            if (t2 >= ENG_SAW && t2 < ENG_U1) vb.mc[1] = mc[1];
             (eng_code_ram ? PLAT_FAR(voice_block_r) : voice_block_f)(&vb, x, lr, j, m);
         }
-    }
-    if ((t1 == ENG_KIT || l1 <= 0.0f) && (t2 == ENG_KIT || l2 <= 0.0f) && (t1 == ENG_KIT || t2 == ENG_KIT)
-        && l3 <= 0.0f && lvl_n <= 0.0f && kit_quiet(&x->kt[0], t1 == ENG_KIT && l1 > 0.0f)
-        && kit_quiet(&x->kt[1], t2 == ENG_KIT && l2 > 0.0f)) {
-        for (e = 0; e < NENV; e++)      /* DRUM KIT: the drum has died away: the voice is free (held or not) */
-            x->env[e].stage = ENV_IDLE;
-        x->amp_prev = 0.0f;
     }
     if (x->env[0].stage == ENV_IDLE) {
         x->note = -1;
@@ -2079,8 +1798,8 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     arp_block(n);
     for (e = 0; e < NENV; e++)
         env_coefs(&ec[e], &weft_p[P_E1 + 8 * e]);
-    t1 = (int)((uint32_t)weft_p[P_O1_TABLE] % NOSCT);
-    t2 = (int)((uint32_t)weft_p[P_O2_TABLE] % NOSCT);
+    t1 = eng_sub(weft_p[P_O1_TABLE]);
+    t2 = eng_sub(weft_p[P_O2_TABLE]);
     rat1 = ENG_RATIO[(uint32_t)weft_p[P_O1_RATIO] % NRATIO];
     rat2 = ENG_RATIO[(uint32_t)weft_p[P_O2_RATIO] % NRATIO];
     fb1 = u7(weft_p[P_O1_FB]);

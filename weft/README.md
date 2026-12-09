@@ -328,3 +328,14 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
   every sound and saved on their own two seconds after an edit (store object OBJ_WAVES at 0xCC000); a sound keeps
   which USER wave it plays. Each frame is drawn to the same level, band-limited like the factory tables (a 256-point
   cycle, then 64, 32, 16), and costs what a wavetable does. Test weft/tests/wave.txt.
+- 0.17: Chapmania becomes a wavetable synth (Dan: one engine per unit; the physical models, E-PIANO included, go to
+  the second FM-1's own firmware). STRING, RESONATOR, WIND, DRUM KIT and E-PIANO are gone. Kept: the 16 wavetables,
+  FM, SUPERSAW, PHASE, CHIP, CHORD, ADDITIVE, FORMANT and USER 1-4. Turning TABLE skips the removed numbers. A saved
+  sound that used one loads on a wavetable in its place (STRING and E-PIANO on table 9, RESONATOR on 15, WIND on 11,
+  DRUM KIT on 0; eng_sub in engine.c, tables_fix in app.c). Presets that used them were rebuilt on wavetables under
+  the same names: 33-48, 64 WOODEN MALLETS, 73 RAIN ON GLASS, 77 BOWED SCRAP, 79 BROKEN MACHINE, 82 BREATHING ORGAN,
+  83 AIR PIPES, 89 MEMORY TAPE, 91 WINTER LIGHT, 93 SUNKEN BELLS, 94 WIND OVER WATER. The eight kits (65-72) are
+  replaced by wavetable sounds: SCAN TIDES, GROWL SWEEP, SYNC GLASS, BENT CHOIR, MIRROR ORGAN, FOLDED BRASS,
+  PWM DUSK, CRUSHED HALO. The DR TUNE/DR LEVEL parameters stay in saved sounds but do nothing. RAM .data+.bss
+  93.8 -> 57.9 KB (the string buffer, kit and resonator state), RAM code 23.9 -> 19.6 KB. Tests drums, wind and
+  engines (string/resonator) removed; engines3 and pictures follow the new engine list.
