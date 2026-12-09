@@ -1,0 +1,56 @@
+# KRISTAEMILEELIZABETH
+
+A physical-modelling synth for the M-VAVE FM-1, on fm1-base, written for Dan's second unit (FM1-B). It sits beside
+Chapmania (FM1-A, wavetable pads): struck, bowed and plucked objects, in the spirit of resonator instruments such as
+Chromaphone and Rings, but its own design. The folder is `resona/` (the working name); the firmware, its screens and
+its files are called kristaemileelizabeth.
+
+## The sound
+
+- **Exciter**: a mallet strike (hardness, contact noise, velocity to hardness), a bow (noise with colour and swell)
+  and dust (random tiny hits).
+- **Object A**: a modal resonator, up to 24 modes, 16 models: BAR, MARIMBA, XYLO, BELL, BOWL, GLASS, PLATE, DRUM,
+  TINE, REED, KALIMBA, STRING, TUBE, GONG, CHIME, HARMONIC. Decay, material (how fast the high modes die), inharmonic
+  stretch, strike position, brightness, mode count, beating pairs, pickup (TINE and REED: the electric piano's
+  pickup curve).
+- **Object B**: a waveguide (STRING, TUBE, BUZZ) with decay, damping, pickup position and character.
+- **Coupling**: parallel, A into B or B into A, with feedback, mute on release, the exciter heard directly.
+- **Sympathetic strings**: four strings tuned to a chord over the newest note (or the scale's root), rung by the sound.
+- Then the filter, amp, envelopes, LFOs, mod matrix, macros, arpeggiator, MPE, scale and the FX rack from Chapmania.
+
+64 presets in four banks: MALLETS, BELLS, KEYS (modelled tine and reed electric pianos among them), PADS.
+
+## Pages and controller
+
+The same module layout as Chapmania, so the hands find the same places. Launchkey Mini MK4 pads (CC 36..51) and
+encoders (bank 1 CC 21..28, bank 2 CC 52..59), all relative, on **channel 16**; keys on **channel 2** (MIDI page:
+VOICE pad four times; set KEYS CH to OMNI to play from any channel). Custom modes: `launchkey/FM1B-Modules-ch16.syx`,
+`launchkey/FM1B-Encoders-ch16.syx` (built by `tools/make_launchkey_syx.py`).
+
+Pads: EXCITER, OBJ A (twice: OBJECT A 2), OBJ B, COUPLE (twice: SYMPATHY), MIXER, FILTER, AMP, ARP / ENV, LFO,
+MATRIX, MACROS, FX, VOICE, PAGE <, PAGE >.
+
+## Lights
+
+VISUALS page (VOICE pad twice): LIGHTS picks a light show for the Launchkey's pads and the FM-1's keys (OFF, CHASE,
+MARQUEE, SLOTS, JACKPOT, RAINBOW, SPARKLE, PULSE), LT SPEED its pace, KEY LIGHTS how the keys light (NOTES ONLY,
+ALWAYS LIT, LIT + SHOW). Every sounding note lights its key (keys, arpeggiator, MIDI). The shown module's pad stays
+white.
+
+## CPU
+
+Modes run four at a time, coefficients are cached per voice, quiet modes are skipped, and every other voice renders on
+the second core (falls back to one core). The adaptive note limit from Chapmania stays. Host cost (callgrind, x86
+instructions per voice-sample): about 440 for the heaviest presets, so four voices fit on two cores with room.
+
+## Build and test
+
+```
+python3 fm1-base/tools/build.py resona            # build/kristaemileelizabeth.fwsc
+python3 fm1-base/tools/build.py resona --host     # host simulator
+resona/build/host/kristaemileelizabeth_host resona/tests/basic.txt resona/build/host
+resona/build/host/kristaemileelizabeth_host resona/tests/presets.txt resona/build/host   # all 64, wavs p00..p63
+python3 fm1-base/tools/build.py resona --web      # browser emulator (emsdk)
+```
+
+Settings live at 0xB0000..0xBBFFF, apart from Loom's and Chapmania's, so moving between the three keeps all of them.

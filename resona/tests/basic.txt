@@ -1,0 +1,75 @@
+# kristaemileelizabeth in the host simulator, from the repository's root:
+#   python3 fm1-base/tools/build.py resona --host && resona/build/host/kristaemileelizabeth_host resona/tests/basic.txt resona/build/host
+wait 500
+shot intro.png
+wait 7600
+shot boot.png
+expect page 0
+# a key strikes the first preset (WOOD BAR)
+wav keys.wav
+key 7 down 100
+wait 300
+expect voices 1
+expect sounding 1
+key 7 up
+wait 1500
+wavstop
+# the keys' channel is 2 (FM1-B in the two-FM1 rig): channel 1 is not heard, channel 2 is
+midi 90 3C 64
+wait 100
+expect voices 0
+midi 91 3C 64
+wait 100
+expect voices 1
+midi 81 3C 00
+wait 1500
+# the controller's pads are on channel 16: OBJ B (pad 3, CC 38) shows OBJECT B; channel 15 (Chapmania's) does not
+midi BE 26 7F
+wait 20
+midi BE 26 00
+wait 50
+expect page 0
+midi BF 26 7F
+wait 20
+midi BF 26 00
+wait 50
+expect page 3
+shot objb.png
+# the shown module's pad is white
+wait 200
+expect padcol 3
+# every bank's first sound, a chord: heard, healthy level
+midi C1 10
+wait 200
+key 0 down 100
+key 4 down 100
+key 7 down 100
+wait 800
+expect voices 3
+expect sounding 1
+key 0 up
+key 4 up
+key 7 up
+wait 1500
+midi C1 20
+wait 200
+key 0 down 100
+key 4 down 100
+key 7 down 100
+wait 800
+expect sounding 1
+key 0 up
+key 4 up
+key 7 up
+wait 1500
+midi C1 30
+wait 200
+key 0 down 100
+key 4 down 100
+key 7 down 100
+wait 1500
+expect sounding 1
+key 0 up
+key 4 up
+key 7 up
+wait 2000
