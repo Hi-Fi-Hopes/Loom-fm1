@@ -204,12 +204,31 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
             dl_prev[0] = dl_out[0];
             dl_prev[1] = dl_out[1];
         } else {
-            uint32_t rd = (dl_w + DL_N - c->dl_len) & (DL_N - 1u);
-            float o0 = (float)dl_buf[0][rd] * (1.0f / 16384.0f), o1 = (float)dl_buf[1][rd] * (1.0f / 16384.0f);
-            float f0, f1;
+            uint32_t rd = (dl_w + DL_N - c->dl_len) & (DL_N - 1u), rd1 = rd;
+            float o0, o1, f0, f1;
+            if (c->dl_mode == DLM_WIDE)  /* (0.18) WIDE: the right side's repeats at three quarters of the time */
+                rd1 = (dl_w + DL_N - (c->dl_len * 3u >> 2)) & (DL_N - 1u);
+            o0 = (float)dl_buf[0][rd] * (1.0f / 16384.0f);
+            o1 = (float)dl_buf[1][rd1] * (1.0f / 16384.0f);
             switch (c->dl_mode) {
-            case DLM_STEREO: f0 = dl_in_acc + o0 * c->dl_fb; f1 = dl_in_acc + o1 * c->dl_fb; break;
+            case DLM_STEREO: case DLM_WIDE: f0 = dl_in_acc + o0 * c->dl_fb; f1 = dl_in_acc + o1 * c->dl_fb; break;
             case DLM_MONO: f0 = f1 = dl_in_acc + (o0 + o1) * 0.5f * c->dl_fb; break;
+            case DLM_DIFFUSE: {          /* (0.18) ping-pong, each repeat through an allpass: smeared, a wash */
+                int ch;
+                f0 = dl_in_acc + o1 * c->dl_fb;
+                f1 = o0;
+                for (ch = 0; ch < 2; ch++) {
+                    float *b = dap_buf[ch], v = b[dap_w[ch]], in2 = ch ? f1 : f0, u = in2 + v * 0.6f;
+                    b[dap_w[ch]] = u + 1e-18f;
+                    if (ch)
+                        f1 = v - u * 0.6f;
+                    else
+                        f0 = v - u * 0.6f;
+                    if (++dap_w[ch] >= DAP_LEN[ch])
+                        dap_w[ch] = 0;
+                }
+                break;
+            }
             default: f0 = dl_in_acc + o1 * c->dl_fb; f1 = o0; break;
             }
             dl_lp[0] += (f0 - dl_lp[0]) * c->dl_damp;
@@ -223,13 +242,22 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
         }
         wl = dl_half ? dl_out[0] : (dl_prev[0] + dl_out[0]) * 0.5f;
         wr = dl_half ? dl_out[1] : (dl_prev[1] + dl_out[1]) * 0.5f;
-        wl *= c->dl_mix;
-        wr *= c->dl_mix;
+        wl *= c->dl_mix * c->duck_gain;
+        wr *= c->dl_mix * c->duck_gain;
+    }
+    if (c->duck > 0.0f) {                /* (0.18) the dry sound's level, for DUCK: quick up, about 0.3 s down */
+        float a = fm_fabsf(x) + fm_fabsf(y);
+        duck_env += (a - duck_env) * (a > duck_env ? 0.01f : 0.00007f);
     }
     if (c->rv_mix > 0.0f) {
         float d[RV_LINES], sum = 0.0f, mod;
         in = (x + y + wl + wr) * 0.25f * c->rv_in;
-        if (c->rv_pre > 0.0f) {          /* pre-delay */
+        if (c->bloom) {                  /* (0.18) BLOOM: the pre-delay fed back on itself, a swell into the tail */
+            float o = frac_read16(pre_buf, PRE_N, pre_w, c->rv_bd);
+            pre_buf[pre_w] = to16(in + o * c->rv_bfb);
+            pre_w = (pre_w + 1u) & (PRE_N - 1u);
+            in = in * c->rv_bin + o;
+        } else if (c->rv_pre > 0.0f) {   /* pre-delay */
             pre_buf[pre_w] = to16(in);
             in = frac_read16(pre_buf, PRE_N, pre_w, c->rv_pre);
             pre_w = (pre_w + 1u) & (PRE_N - 1u);
@@ -240,9 +268,9 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
         }
         in += sh_out * c->sh_amt + 1e-18f;   /* (0.15.5) the same floor, for the reverb's tail */
         for (i = 0; i < 4; i++) {
-            float *b = ap_buf[i], v = b[ap_w[i]], u = in + v * 0.62f;
+            float *b = ap_buf[i], v = b[ap_w[i]], u = in + v * c->ap_g;
             b[ap_w[i]] = u;
-            in = v - u * 0.62f;
+            in = v - u * c->ap_g;
             if (++ap_w[i] >= AP_LEN[i])
                 ap_w[i] = 0;
         }
@@ -250,11 +278,21 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
         if (rv_mod_ph >= 1.0f)
             rv_mod_ph -= 1.0f;
         mod = c->rv_mod * fm_sin_pi(2.0f * rv_mod_ph - 1.0f);
+        if (c->rv_all) {                 /* (0.18) CLOUD: lines 1 and 3 wobble too, a quarter turn apart */
+            float ph2 = rv_mod_ph + 0.25f, m2;
+            m2 = c->rv_mod * fm_sin_pi(2.0f * (ph2 >= 1.0f ? ph2 - 1.0f : ph2) - 1.0f);
+            for (i = 0; i < RV_LINES; i++) {
+                d[i] = frac_read(rv_buf[i], RV_MAXLEN, rv_w, c->rv_len[i] + ((i & 1) ? (i == 1 ? m2 : -m2) : (i == 0 ? mod : -mod)));
+                rv_lp[i] += (d[i] - rv_lp[i]) * c->rv_damp;
+                d[i] = rv_lp[i] * c->rv_g[i];
+                sum += d[i];
+            }
+        } else
         for (i = 0; i < RV_LINES; i++) {
             if (i & 1)                   /* (0.13.4) lines 1 and 3 are not modulated: a whole sample back */
-                d[i] = rv_buf[i][rv_w >= RV_LEN[i] ? rv_w - RV_LEN[i] : rv_w + RV_MAXLEN - RV_LEN[i]];
+                d[i] = rv_buf[i][rv_w >= c->rv_li[i] ? rv_w - c->rv_li[i] : rv_w + RV_MAXLEN - c->rv_li[i]];
             else
-                d[i] = frac_read(rv_buf[i], RV_MAXLEN, rv_w, (float)RV_LEN[i] + (i == 0 ? mod : -mod));
+                d[i] = frac_read(rv_buf[i], RV_MAXLEN, rv_w, c->rv_len[i] + (i == 0 ? mod : -mod));
             rv_lp[i] += (d[i] - rv_lp[i]) * c->rv_damp;
             d[i] = rv_lp[i] * c->rv_g[i];
             sum += d[i];
@@ -279,8 +317,8 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
         } else {
             sh_out = 0.0f;
         }
-        x += (rv_lp[0] + rv_lp[2] - rv_lp[1] * 0.3f) * c->rv_mix * 0.7f;
-        y += (rv_lp[1] + rv_lp[3] - rv_lp[0] * 0.3f) * c->rv_mix * 0.7f;
+        x += (rv_lp[0] + rv_lp[2] - rv_lp[1] * 0.3f) * c->rv_mix * 0.7f * c->duck_gain;
+        y += (rv_lp[1] + rv_lp[3] - rv_lp[0] * 0.3f) * c->rv_mix * 0.7f * c->duck_gain;
     }
     x += wl;
     y += wr;
@@ -299,6 +337,21 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
         }
         x = s[0];
         y = s[1];
+    }
+    if (c->mo_mode) {                    /* (0.18) motion: TREMOLO, AUTO-PAN (the sides opposite), PULSE (a soft gate) */
+        float s, gl, gr;
+        mo_ph += c->mo_inc;
+        if (mo_ph >= 1.0f)
+            mo_ph -= 1.0f;
+        if (c->mo_mode == MOM_PULSE) {
+            s = 0.5f + 0.5f * fm_clampf(4.0f * tsin_p(mo_ph), -1.0f, 1.0f);   /* a sine squared off: no clicks */
+        } else {
+            s = 0.5f + 0.5f * tsin_p(mo_ph);
+        }
+        gl = 1.0f - c->mo_depth * (1.0f - s);
+        gr = c->mo_mode == MOM_PAN ? 1.0f - c->mo_depth * s : gl;
+        x *= gl;
+        y *= gr;
     }
     if (c->width != 1.0f) {
         float m = (x + y) * 0.5f, sd = (x - y) * 0.5f * c->width;
@@ -336,13 +389,13 @@ static HOT_AT __attribute__((noinline)) void HOT(voice_block)(vb_t *b, voice_t *
                 fm2 = s2 == MSRC_OSC3 ? sc : x->out1;
                 sa = (l1 > 0.0f || ring > 0.0f || (m2 == MUT_FM && s2 == MSRC_OTHER))
                          ? (t1 == ENG_FM ? fm_op(&x->fmo[0], mutate(x->ph1, m1, ma1, fm1), inc1, rat1, fb1, ix1)
-                            : t1 >= ENG_U1 ? uw_read(t1 - ENG_U1, mip1, p1, mutate(x->ph1, m1, ma1, fm1))
-                            : t1 >= ENG_SAW ? HOT(misc_run)(&x->ms[0], &b->mc[0], t1, inc1)
+                            : IS_USERW(t1) ? uw_read(t1 - ENG_U1, mip1, p1, mutate(x->ph1, m1, ma1, fm1))
+                            : IS_MISC(t1) ? HOT(misc_run)(&x->ms[0], &b->mc[0], t1, inc1)
                                          : wt_read(t1, mip1, p1, mutate(x->ph1, m1, ma1, fm1))) : 0.0f;
                 sb = (l2 > 0.0f || ring > 0.0f || (m1 == MUT_FM && s1 == MSRC_OTHER))
                          ? (t2 == ENG_FM ? fm_op(&x->fmo[1], mutate(x->ph2, m2, ma2, fm2), inc2, rat2, fb2, ix2)
-                            : t2 >= ENG_U1 ? uw_read(t2 - ENG_U1, mip2, p2, mutate(x->ph2, m2, ma2, fm2))
-                            : t2 >= ENG_SAW ? HOT(misc_run)(&x->ms[1], &b->mc[1], t2, inc2)
+                            : IS_USERW(t2) ? uw_read(t2 - ENG_U1, mip2, p2, mutate(x->ph2, m2, ma2, fm2))
+                            : IS_MISC(t2) ? HOT(misc_run)(&x->ms[1], &b->mc[1], t2, inc2)
                                          : wt_read(t2, mip2, p2, mutate(x->ph2, m2, ma2, fm2))) : 0.0f;
                 if (m1 == MUT_FOLD)
                     sa = fold(sa, ma1);

@@ -17,6 +17,14 @@ midi BE 15 41
 midi BE 15 41
 midi BE 15 41
 midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
 wait 50
 expect p0 16
 shot fm_osc.png

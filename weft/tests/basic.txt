@@ -71,10 +71,10 @@ expect page 28
 tap SEQ
 wait 30
 expect row 1
-# K1 on the bottom row of FX 3: FREEZE on
+# K1 on the bottom row of FX 3: TYPE (0.18; was FREEZE) to ROOM
 turn K1 1
 wait 30
-expect p133 1
+expect p250 1
 tap SEQ
 wait 30
 expect row 0

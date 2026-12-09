@@ -11,6 +11,7 @@
 #include "weft.h"
 #include "fastmath.h"
 #include "wt_packed.h"                /* ../wavetables.h, packed: tools/pack_wt.py */
+#include "wt_extra.h"                 /* (0.18) tools/gen_wt_extra.py */
 #include "plat.h"                        /* PLAT_POOL */
 
 _Static_assert(WT_TABLES == WEFT_TABLES, "weft.h WEFT_TABLES matches the generated tables");
@@ -63,9 +64,10 @@ const char *eng_table_name(int t)
     case ENG_U2: return "USER 2";
     case ENG_U3: return "USER 3";
     case ENG_U4: return "USER 4";
-    default: return WT_NAME[t];
+    default: return t >= ENG_X1 ? WTX_NAME[t - ENG_X1] : WT_NAME[t];
     }
 }
+int eng_tab_id(int i) { i = (int)((uint32_t)i % NTABLES); return i < WEFT_TABLES ? i : ENG_X1 + i - WEFT_TABLES; }
 /* (0.17) the engines taken out (the physical models went to the second FM-1) and the tables that stand in */
 int eng_sub(int t)
 {
@@ -139,7 +141,7 @@ static inline int mip_for(float hz)      /* the richest band limit whose top har
 
 static inline float wt_read(int t, int m, float pos, float ph)
 {
-    const int16_t(*fr)[WTP_LEN] = WTP[t];
+    const int16_t(*fr)[WTP_LEN] = t >= ENG_X1 ? WTX[t - ENG_X1] : WTP[t];
     int sh = WTP_SHIFT[m], n = 1 << sh, off = WTP_OFF[m];
     float fp = pos * (float)(WT_FRAMES - 1), x = ph * (float)n, fu, u, a, b;
     int f0 = (int)fp, f1, i0, i1;
@@ -160,17 +162,21 @@ static inline float wt_read(int t, int m, float pos, float ph)
 }
 
 /* (0.16) the user waves: each two frames of the packed layout (six band limits), drawn from their harmonics */
-uint8_t eng_uw[NUSERW][2][UW_H];
+uint8_t eng_uw[NUSERW][UW_F][UW_H];
 /* sixteen harmonics fit the top three band limits alike: those share one 256-point cycle; then 64, 32, 16 points */
 #define UW_LEN 368
 static const uint16_t UW_OFF[WT_MIPS] = {0, 0, 0, 256, 320, 352};
 static const uint8_t UW_SHIFT[WT_MIPS] = {8, 8, 8, 6, 5, 4};
-static int16_t uw_tab[NUSERW][2][UW_LEN] PLAT_POOL;
+static int16_t uw_tab[NUSERW][UW_F][UW_LEN];   /* (0.18: in RAM .bss, room freed in 0.17) */
 static inline float uw_read(int u, int m, float pos, float ph)
 {
-    const int16_t *f0 = uw_tab[u][0], *f1 = uw_tab[u][1];
-    int sh = UW_SHIFT[m], n = 1 << sh, off = UW_OFF[m], i0, i1;
-    float x = ph * (float)n, u2, a, b;
+    float fp = pos * (float)(UW_F - 1), x = ph * (float)(1 << UW_SHIFT[m]), u2, a, b;
+    int k = (int)fp, sh = UW_SHIFT[m], n = 1 << sh, off = UW_OFF[m], i0, i1;
+    const int16_t *f0, *f1;
+    k = k < 0 ? 0 : k > UW_F - 2 ? UW_F - 2 : k;
+    pos = fp - (float)k;
+    f0 = uw_tab[u][k];
+    f1 = uw_tab[u][k + 1];
     i0 = (int)x;
     u2 = x - (float)i0;
     i0 &= n - 1;
@@ -194,7 +200,7 @@ void eng_uw_build(int u)                 /* the wave's table from its harmonics;
     int f, m, i;
     if (u < 0 || u >= NUSERW)
         return;
-    for (f = 0; f < 2; f++) {
+    for (f = 0; f < UW_F; f++) {
         float pk = 0.0f, g;
         for (i = 0; i < 256; i++) {      /* the fullest band's peak sets the frame's level */
             float v = fm_fabsf(uw_sample(u, f, i, 256, UW_H));
@@ -213,9 +219,10 @@ void eng_uw_grab(int u, int f, int table, float pos)   /* the harmonics' levels 
     const int16_t(*fr)[WTP_LEN];
     float fp = fm_clampf(pos, 0.0f, 1.0f) * (float)(WT_FRAMES - 1), mag[UW_H], top = 0.0f;
     int f0 = (int)fp, h, i;
-    if (u < 0 || u >= NUSERW || table < 0 || table >= WEFT_TABLES)
+    if (u < 0 || u >= NUSERW || table < 0 || table >= NTABLES)
         return;
-    fr = WTP[table];
+    table = eng_tab_id(table);
+    fr = table >= ENG_X1 ? WTX[table - ENG_X1] : WTP[table];
     if (f0 > WT_FRAMES - 2)
         f0 = WT_FRAMES - 2;
     for (h = 1; h <= UW_H; h++) {        /* a DFT bin per harmonic, over mip 0's 256 samples */
@@ -458,9 +465,9 @@ void eng_frame(int t, float pos, int mode, float amt, float *out, int n, int o)
     for (i = 0; i < n; i++) {
         float ph = (float)i / (float)n;
         float fm = mode == MUT_FM ? fm_sinf(6.2831853f * ph) : 0.0f, s;
-        if (t >= ENG_U1) {        /* (0.16) a user wave: as a wavetable */
+        if (IS_USERW(t)) {        /* (0.16) a user wave: as a wavetable */
             s = uw_read(t - ENG_U1, 0, pos, mutate(ph, mode, amt, fm));
-        } else if (t >= ENG_SAW) {       /* one cycle of it, run (the supersaw's saws in step) */
+        } else if (IS_MISC(t)) {       /* one cycle of it, run (the supersaw's saws in step) */
             static misc_t st;
             misc_c c;
             float ep[3];
@@ -1316,6 +1323,12 @@ static float ch_ph, dl_lp[2], dl_out[2], dl_prev[2], dl_in_acc, rv_lp[RV_LINES],
 static float ph_ph, ph_z[2][6], ph_fbk[2], tp_ph[2], tp_sat_lp[2], lo_hold[2], lo_cnt, sh_rd, sh_out, rv_hp;
 static float eq_lo[2], eq_hi[2], eq_b[2], eq_l[2];
 static uint8_t dl_half;
+/* (0.18) DIFFUSE delay: an allpass a side in its feedback (each repeat more smeared); ducking; motion */
+#define DAP_N 512u
+static float dap_buf[2][DAP_N];
+static uint32_t dap_w[2];
+static const uint16_t DAP_LEN[2] = {347, 461};
+static float duck_env, mo_ph;
 static const float DL_DIV[NDLY_DIV] = {1.0f, 4.0f / 3.0f, 2.0f, 3.0f, 4.0f, 8.0f / 3.0f, 6.0f, 8.0f};
 
 static inline float frac_read(const float *b, uint32_t n, uint32_t w, float d)
@@ -1352,6 +1365,11 @@ typedef struct {
         eq_f, width;
     uint32_t dl_len;
     uint8_t ch_mode, dl_mode, tape, lofi, eq;
+    /* (0.18) the reverb's type: line lengths, the input allpasses' gain, all lines wobbling (CLOUD), BLOOM's swell */
+    float rv_len[RV_LINES], ap_g, rv_bfb, rv_bin, rv_bd, rv_mod2;
+    uint32_t rv_li[RV_LINES];
+    uint8_t rv_all, bloom, mo_mode;
+    float duck, duck_gain, mo_inc, mo_depth;
 } fxc_t;
 
 static float db_gain(int v) { return fm_exp2f((float)v * (12.0f / 64.0f) * 0.16609640f); }   /* -64..63: ±12 dB */
@@ -1372,15 +1390,42 @@ static void fx_coefs(fxc_t *c)
     c->dl_len = (uint32_t)len;
     c->rv_mix = fm_clampf(u7(weft_p[P_RV_MIX]) + gmod[D_RVMIX], 0.0f, 1.0f);
     t60 = 0.8f * fm_exp2f(u7(weft_p[P_RV_SIZE]) * 5.2f);   /* 0.8 s .. 30 s */
-    for (i = 0; i < RV_LINES; i++)
-        c->rv_g[i] = freeze ? 1.0f : fm_exp2f(-9.9657843f * (float)RV_LEN[i] / (WEFT_SR * t60));
-    c->rv_damp = freeze ? 1.0f : 0.12f + 0.83f * u7(weft_p[P_RV_TONE]);
-    c->rv_in = freeze ? 0.0f : 1.0f;
-    c->rv_mod = 1.0f + 14.0f * u7(weft_p[P_RV_MOD]);
+    {                                    /* (0.18) the reverb's type: the same network, set differently (same cost;
+                                          * CLOUD wobbles all four lines, BLOOM feeds its pre-delay back) */
+        static const float LS[NRVT] = {1.0f, 0.34f, 0.6f, 0.5f, 1.0f, 1.0f, 1.0f, 0.85f, 1.0f};   /* line lengths */
+        static const float TS[NRVT] = {1.0f, 0.35f, 0.6f, 0.8f, 2.0f, 1.4f, 1.6f, 1.2f, 1.0f};    /* decay */
+        static const float AG[NRVT] = {0.62f, 0.55f, 0.6f, 0.72f, 0.66f, 0.7f, 0.7f, 0.62f, 0.68f};   /* diffusion */
+        static const float DS[NRVT] = {1.0f, 1.0f, 1.0f, 1.15f, 0.85f, 0.9f, 0.9f, 0.45f, 0.95f};   /* damping */
+        static const float MS[NRVT] = {1.0f, 0.5f, 0.7f, 0.6f, 0.8f, 2.5f, 1.5f, 1.3f, 1.2f};     /* wobble */
+        int ty = (int)((uint32_t)weft_p[P_RV_TYPE] % NRVT);
+        float d = 0.12f + 0.83f * u7(weft_p[P_RV_TONE]);
+        t60 *= TS[ty];
+        if (ty == RVT_INFINITE)          /* INFINITE: a tail that hardly dies, the sound still feeding it */
+            t60 = 120.0f;
+        for (i = 0; i < RV_LINES; i++) {
+            c->rv_len[i] = (float)RV_LEN[i] * LS[ty];
+            c->rv_li[i] = (uint32_t)c->rv_len[i];
+            c->rv_g[i] = freeze ? 1.0f : fm_exp2f(-9.9657843f * c->rv_len[i] / (WEFT_SR * t60));
+        }
+        c->ap_g = AG[ty];
+        c->rv_damp = freeze ? 1.0f : fm_clampf(d * DS[ty], 0.05f, 1.0f);
+        c->rv_in = freeze ? 0.0f : ty == RVT_INFINITE ? 0.5f : 1.0f;
+        c->rv_mod = (1.0f + 14.0f * u7(weft_p[P_RV_MOD])) * MS[ty] * LS[ty];
+        c->rv_all = ty == RVT_CLOUD;
+        c->bloom = ty == RVT_BLOOM && !freeze;
+        c->rv_bd = fm_maxf(3600.0f, (float)weft_p[P_RV_PRE] * (float)(PRE_N - 8u) / 127.0f);   /* BLOOM's swell */
+        c->rv_bfb = 0.62f;
+        c->rv_bin = 0.3f;
+    }
     c->sh_amt = freeze ? 0.0f : u7(weft_p[P_RV_SHIM]) * (0.3f - 0.22f * u7(weft_p[P_RV_SIZE]));   /* less as the tail grows: it must die away */
     c->rv_pre = (float)weft_p[P_RV_PRE] * (float)(PRE_N - 8u) / 127.0f;
     c->rv_hp = weft_p[P_RV_LOCUT] ? g_of(20.0f * fm_exp2f(u7(weft_p[P_RV_LOCUT]) * 5.6f)) : 0.0f;   /* 20 Hz .. 1 kHz */
     c->rv_hp = c->rv_hp / (1.0f + c->rv_hp);
+    c->duck = u7(weft_p[P_DUCK]);        /* (0.18) the wet effects pushed down while the dry sound is loud */
+    c->duck_gain = 1.0f - c->duck * fm_minf(1.0f, duck_env * 6.0f);
+    c->mo_mode = (uint8_t)((uint32_t)weft_p[P_MO_MODE] % NMOM);
+    c->mo_inc = (0.05f + 11.95f * u7(weft_p[P_MO_RATE]) * u7(weft_p[P_MO_RATE])) * INV_SR;   /* 0.05 .. 12 Hz */
+    c->mo_depth = u7(weft_p[P_MO_DEPTH]);
     /* chorus: two (ensemble: three) swept taps; the flanger short with feedback; vibrato the wet alone */
     depth = 40.0f + 400.0f * u7(weft_p[P_CH_DEPTH]);
     {
@@ -1462,7 +1507,9 @@ void eng_init(void)
             for (h = 0; h < UW_H; h++) {
                 eng_uw[u][0][h] = (uint8_t)(u == 0 ? 127 / (h + 1) : u == 1 ? ((h & 1) ? 0 : 127 / (h + 1))
                                             : u == 2 ? (h < 4 ? 127 >> h : 0) : (h == 0 ? 127 : 0));
-                eng_uw[u][1][h] = (uint8_t)(h == 0 ? 127 : h == 2 * u + 2 ? 90 : 0);
+                eng_uw[u][UW_F - 1][h] = (uint8_t)(h == 0 ? 127 : h == 2 * u + 2 ? 90 : 0);
+                eng_uw[u][1][h] = (uint8_t)((2 * eng_uw[u][0][h] + eng_uw[u][3][h]) / 3);   /* (0.18) B, C between */
+                eng_uw[u][2][h] = (uint8_t)((eng_uw[u][0][h] + 2 * eng_uw[u][3][h]) / 3);
             }
         for (u = 0; u < NUSERW; u++)
             eng_uw_build(u);

@@ -339,3 +339,24 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
   PWM DUSK, CRUSHED HALO. The DR TUNE/DR LEVEL parameters stay in saved sounds but do nothing. RAM .data+.bss
   93.8 -> 57.9 KB (the string buffer, kit and resonator state), RAM code 23.9 -> 19.6 KB. Tests drums, wind and
   engines (string/resonator) removed; engines3 and pictures follow the new engine list.
+- 0.18: wavetable depth and more effects (Dan: "go nuts on FX and reverb, choice-wise").
+  - Eight new wavetables after Loom's sixteen (weft/tools/gen_wt_extra.py -> wt_extra.h, packed like the others,
+    96 KB of flash): AIR (breath, an airy band rising), TUBE (a sine driven into soft clipping), SYNC (a hard-synced
+    saw, 1x to 4.5x), FOLD (a sine folded back), HOLLOW (odd harmonics passing to even), SPECTRA (each frame its own
+    sparse spectrum), FLUTE (breathy, overblowing to the octave), SWEEP (a saw through a resonant low pass opening).
+    Their TABLE values are 32-39; TABLE turns through all 24 wavetables first, then the engines, then USER 1-4.
+  - User waves have four frames, A-D (A at POSITION 0, D at 127). FRAME picks A-D; COPY TO copies this frame to the
+    next (right) or the one before (left). A 0.16-0.17 set loads with its A and B as A and D, B and C between. The
+    waves moved from the pool to RAM .bss (room freed in 0.17).
+  - Reverb TYPE (FX 3, bottom row, where FREEZE was): HALL (as before), ROOM, CHAMBER, PLATE, CATHEDRAL, CLOUD (all
+    four lines wobbling), BLOOM (the pre-delay fed back on itself: the tail swells), DARK, INFINITE (a tail that
+    hardly dies while the sound still feeds it). The same network set differently; CLOUD and BLOOM cost about 7% more
+    of the effects' time, the others nothing.
+  - Delay MODE adds DIFFUSE (ping-pong, each repeat through an allpass: a wash) and WIDE (the right side's repeats at
+    three quarters of the time).
+  - FX 5 page (FX pad a fifth time): FREEZE (moved here), DUCK (the delay and reverb pushed down while the dry sound
+    is loud, back up in about 0.3 s), MOTION (TREMOLO, AUTO-PAN, PULSE: a soft gate), RATE (0.05-12 Hz), DEPTH, and
+    the reverb and delay mix and width again. New parameters P_RV_TYPE..P_MO_DEPTH (NPARAM 255) are the sound's;
+    P_MIDI_KEYS..P_KEEP2_END stay global. Older sounds load with HALL and the rest off: they sound as before (host
+    wav bit-identical on a reverb and delay preset).
+  - Tests xtables.txt, fx5.txt; pictures, fm, engines2, engines3 follow the new TABLE order.

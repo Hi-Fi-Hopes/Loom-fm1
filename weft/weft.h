@@ -8,12 +8,17 @@
 #define WEFT_TABLES 16           /* Loom's wavetables (../wavetables.h, tools/gen_tables.py) */
 /* (0.9) engines: the oscillators' TABLE goes on past the wavetables */
 enum { ENG_FM = WEFT_TABLES, ENG_PLUCK, ENG_RESO, ENG_SAW, ENG_PD, ENG_CHIP, ENG_CHORD, ENG_EP, ENG_ADD, ENG_VOX, ENG_KIT, ENG_WIND,
-       ENG_U1, ENG_U2, ENG_U3, ENG_U4, NOSCT };   /* (0.16) USER 1-4: the player's own wavetables (eng_uw) */
+       ENG_U1, ENG_U2, ENG_U3, ENG_U4, ENG_X1, NOSCT = ENG_X1 + 8 };   /* (0.18) ENG_X1..: Chapmania's own tables (wt_extra.h) */
+#define IS_USERW(t) ((t) >= ENG_U1 && (t) <= ENG_U4)
+#define IS_MISC(t) ((t) >= ENG_SAW && (t) < ENG_U1)
+#define NTABLES (WEFT_TABLES + 8)       /* (0.18) all the wavetables: Loom's 16, then ENG_X1.. */
+int eng_tab_id(int i);                    /* (0.18) the i-th wavetable's TABLE value */   /* (0.16) USER 1-4: the player's own wavetables (eng_uw) */
 #define NUSERW 4                         /* (0.16) user waves */
 #define UW_H 16                          /* their harmonics */
 /* each user wave: two frames (A at POSITION 0, B at 127), each harmonic's level 0..127; the UI edits, then calls
  * eng_uw_build(u) to draw the wave's table (in the pool, read like a wavetable) */
-extern uint8_t eng_uw[NUSERW][2][UW_H];
+#define UW_F 4                          /* (0.18) frames a user wave (A-D; 0.16-0.17: 2) */
+extern uint8_t eng_uw[NUSERW][UW_F][UW_H];
 void eng_uw_build(int u);
 void eng_uw_grab(int u, int f, int table, float pos);   /* a factory table's frame at pos, into user wave u frame f */
 enum { NDRUM = 24 };
@@ -84,6 +89,10 @@ enum {
     P_MIDI_KEYS = P_DK_END, P_MIDI_CTL,
     /* (0.15) the keys' scale, kept across presets too: what the keys do with it, its root and the scale */
     P_SC_MODE, P_SC_ROOT, P_SC_SCALE,
+    P_KEEP2_END,                         /* (P_MIDI_KEYS .. here: not the sound's) */
+    /* (0.18) the sound's again: the reverb's type, the delay and reverb ducked under the playing, motion (tremolo,
+     * auto-pan) */
+    P_RV_TYPE = P_KEEP2_END, P_DUCK, P_MO_MODE, P_MO_RATE, P_MO_DEPTH,
     NPARAM
 };
 /* an envelope's and an LFO's own parameters, from its base */
@@ -110,7 +119,9 @@ enum { AM_UP, AM_DOWN, AM_UPDOWN, AM_ORDER, AM_RANDOM, AM_CHORD,      /* 0.1's s
        AM_SKIP, AM_CRAWL, AM_OCTECHO, AM_BASSCHORD, AM_RANDOCT, AM_STRUM, AM_SPIRAL, NAM };
 enum { AV_KEY, AV_FIXED, AV_ACCENT, AV_RISE, AV_RANDOM, NAV };   /* the arp's velocities */
 enum { CHM_CHORUS, CHM_ENSEMBLE, CHM_FLANGE, CHM_VIBRATO, NCHM };
-enum { DLM_PING, DLM_STEREO, DLM_MONO, NDLM };
+enum { DLM_PING, DLM_STEREO, DLM_MONO, DLM_DIFFUSE, DLM_WIDE, NDLM };   /* (0.18 DIFFUSE, WIDE) */
+enum { RVT_HALL, RVT_ROOM, RVT_CHAMBER, RVT_PLATE, RVT_CATHEDRAL, RVT_CLOUD, RVT_BLOOM, RVT_DARK, RVT_INFINITE, NRVT };
+enum { MOM_OFF, MOM_TREMOLO, MOM_PAN, MOM_PULSE, NMOM };   /* (0.18) motion */
 #define NARP_DIV 6                       /* 1/4 1/8 1/8T 1/16 1/16T 1/32 */
 #define NDLY_DIV 8                       /* 1/16 1/8T 1/8 1/8D 1/4 1/4T 1/4D 1/2 */
 
