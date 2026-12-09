@@ -675,7 +675,8 @@ static int strum_n, strum_i;             /* STRUM: the chord's notes still to co
 static int32_t strum_wait, strum_gate;
 #define STRUM_GAP 700
 
-static float tempo_bpm(void) { return 60.0f + (float)weft_p[P_A_TEMPO]; }
+volatile float eng_ext_bpm;                 /* MIDI clock's tempo while it comes (0: none, the TEMPO setting's) */
+static float tempo_bpm(void) { return eng_ext_bpm > 0.0f ? eng_ext_bpm : 60.0f + (float)weft_p[P_A_TEMPO]; }
 static float sixteenth(void) { return WEFT_SR * 60.0f / tempo_bpm() / 4.0f; }
 static uint32_t rnd(uint32_t n) { (void)noise(); return n ? (rng >> 8) % n : 0u; }
 
