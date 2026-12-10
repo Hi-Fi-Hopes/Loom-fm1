@@ -18,7 +18,14 @@ its files are called kristaemileelizabeth.
 - **Sympathetic strings**: four strings tuned to a chord over the newest note (or the scale's root), rung by the sound.
 - Then the filter, amp, envelopes, LFOs, mod matrix, macros, arpeggiator, MPE, scale and the FX rack from Chapmania.
 
-64 presets in four banks: MALLETS, BELLS, KEYS (modelled tine and reed electric pianos among them), PADS.
+64 presets in four banks: MALLETS, BELLS, KEYS (modelled tine and reed electric pianos among them), PADS, then a
+DRUMS bank of 8 (0.3).
+
+**Drum kits** (DRUMS page: EXCITER pad twice): KIT STUDIO, LOFI or HAND makes each key a drum by its place in the
+octave (C kick, C# rim, D snare, D# clap, E/F/G toms, F# closed hat, G# open hat, A crash, A# ride, B cowbell; the
+hand kit: congas, bongos, tabla na/tin/ge, frame drum and tek, udu, shaker). A drum is a strike into its own modal
+body plus a layer of swept tone and filtered noise bursts; a closed hat chokes the open one. TUNE, DECAY, SNAP (the
+noise), TONE and CRUNCH (drive and fewer levels) act on the kit. KIT OFF plays the sound as usual.
 
 ## Pages and controller
 

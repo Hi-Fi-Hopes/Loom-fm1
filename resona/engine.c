@@ -299,6 +299,11 @@ typedef struct {
     float press;                         /* its own key's pressure (poly aftertouch), 0..1 */
     uint8_t ch;                          /* MPE: its member channel (0: none, the whole sound's controls) */
     uint8_t sus, released, strike;
+    /* (0.3) a drum kit's drum: which, choked, and its layer's state (the tone's phase, its sweep still to go, its
+     * level; the noise's level, its filters, the bursts still to come and the samples to the next) */
+    uint8_t kd, choked, n_left;
+    int32_t n_next;
+    float t_ph, t_df, t_a, n_a, n_hl, n_z;
 } voice_t;
 
 static voice_t vc[NVOICE];
@@ -346,6 +351,109 @@ static int held_count;                   /* keys down (for the LFOs' key sync an
 static float lfo_since;                  /* seconds since the LFOs were last restarted by a key */
 static uint8_t lfo_restart;
 
+/* ---------------------------------------------------------- the drum kits --- */
+/* (0.3) KIT: each key a drum, by its place in the octave (C kick .. B), the same in every octave. A drum is the
+ * strike into object A (a model, its own pitch, decay, material, position, brightness and modes) plus a layer the
+ * modes can't make: a tone whose pitch sweeps from f0 to f1 (a kick's thump, a tom's fall, a bayan's rise) and a
+ * noise burst through a high pass and a low pass (snare wires, hats, claps: several bursts). Hats choke: a closed
+ * one (group 1) stops an open one (group 2). TUNE, DECAY, SNAP (the noise), TONE (brightness) and CRUNCH (drive and
+ * fewer levels) act on the whole kit. */
+typedef struct {
+    const char *name;
+    int8_t model, nm;                    /* object A: its model and modes (0: no body) */
+    uint8_t note;                        /* the body's pitch */
+    float t60, mat, pos, bri, ih, la;    /* decay (s), material 0..8, strike position, brightness, inharm, level */
+    float hard, contact;                 /* the strike: its length (samples), the noise on it */
+    float f0, f1, sw, tdec, tl;          /* the tone: Hz from, Hz to, the sweep's time (s), its decay (s), its level */
+    float nl, ndec, hp, lp;              /* the noise: level, decay (s), high pass, low pass (Hz) */
+    uint8_t bursts, choke;               /* the noise's bursts (a clap's), the hats' choke group */
+} drum_t;
+#define NB_ 0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f   /* (no noise) */
+static const drum_t KIT[NKIT - 1][12] = {
+    {   /* STUDIO: an acoustic-electric kit */
+        {"KICK", MD_DRUM, 8, 31, 0.30f, 2.0f, 0.10f, 0.25f, 0.5f, 0.45f, 22, 0.1f, 160, 48, 0.035f, 0.40f, 0.95f,
+         0.12f, 0.006f, 2000, 8000, 1, 0},
+        {"RIM", MD_BAR, 6, 79, 0.06f, 3.0f, 0.20f, 0.80f, 0.5f, 1.00f, 3, 0.3f,
+         0, 0, 0, 0, 0, 0.40f, 0.010f, 3000, 10000, 1, 0},
+        {"SNARE", MD_DRUM, 10, 55, 0.22f, 4.0f, 0.25f, 0.60f, 0.5f, 0.55f, 10, 0.2f, 240, 185, 0.020f, 0.12f, 0.35f,
+         0.60f, 0.180f, 1500, 9000, 1, 0},
+        {"CLAP", MD_DRUM, 0, 60, 0.05f, 0.0f, 0.20f, 0.50f, 0.5f, 0.00f, 4, 0.0f,
+         0, 0, 0, 0, 0, 1.60f, 0.120f, 900, 3500, 4, 0},
+        {"LOW TOM", MD_DRUM, 8, 45, 0.50f, 2.0f, 0.18f, 0.40f, 0.5f, 0.70f, 14, 0.1f, 140, 100, 0.080f, 0.30f, 0.40f,
+         0.08f, 0.020f, 1500, 6000, 1, 0},
+        {"MID TOM", MD_DRUM, 8, 50, 0.45f, 2.0f, 0.18f, 0.40f, 0.5f, 0.70f, 12, 0.1f, 190, 135, 0.070f, 0.26f, 0.40f,
+         0.08f, 0.020f, 1500, 6000, 1, 0},
+        {"CLOSED HAT", MD_PLATE, 12, 96, 0.05f, 1.0f, 0.30f, 0.90f, 0.8f, 0.25f, 2, 0.2f,
+         0, 0, 0, 0, 0, 1.40f, 0.035f, 7000, 14000, 1, 1},
+        {"HIGH TOM", MD_DRUM, 8, 57, 0.40f, 2.0f, 0.18f, 0.40f, 0.5f, 0.70f, 10, 0.1f, 250, 180, 0.060f, 0.22f, 0.40f,
+         0.08f, 0.020f, 1500, 6000, 1, 0},
+        {"OPEN HAT", MD_PLATE, 12, 96, 0.50f, 1.0f, 0.30f, 0.90f, 0.8f, 0.25f, 2, 0.2f,
+         0, 0, 0, 0, 0, 1.00f, 0.450f, 7000, 14000, 1, 2},
+        {"CRASH", MD_GONG, 18, 84, 1.60f, 1.0f, 0.30f, 0.90f, 0.75f, 0.30f, 3, 0.2f, 0, 0, 0, 0, 0,
+         0.45f, 1.200f, 5000, 13000, 1, 0},
+        {"RIDE", MD_BELL, 16, 88, 2.00f, 1.0f, 0.25f, 0.85f, 0.6f, 0.35f, 2, 0.1f, 0, 0, 0, 0, 0,
+         0.15f, 0.600f, 6000, 14000, 1, 0},
+        {"COWBELL", MD_BAR, 6, 72, 0.25f, 2.0f, 0.20f, 0.70f, 0.5f, 0.70f, 4, 0.1f, 800, 800, 0.01f, 0.20f, 0.25f,
+         NB_},
+    },
+    {   /* LOFI: a drum machine through an old sampler (with CRUNCH and the lo-fi effect in its presets) */
+        {"BOOM KICK", MD_DRUM, 4, 29, 0.40f, 3.0f, 0.10f, 0.20f, 0.5f, 0.30f, 30, 0.0f,
+         120, 45, 0.050f, 0.70f, 1.60f, 0.06f, 0.004f, 1500, 5000, 1, 0},
+        {"CLICK", MD_BAR, 4, 84, 0.03f, 3.0f, 0.20f, 0.70f, 0.5f, 0.70f, 3, 0.4f, 0, 0, 0, 0, 0,
+         0.15f, 0.006f, 2000, 7000, 1, 0},
+        {"DUSTY SNARE", MD_DRUM, 8, 54, 0.18f, 4.0f, 0.25f, 0.45f, 0.5f, 0.40f, 14, 0.2f, 210, 175, 0.020f, 0.10f, 0.40f,
+         0.55f, 0.140f, 1200, 5000, 1, 0},
+        {"SOFT CLAP", MD_DRUM, 0, 60, 0.05f, 0.0f, 0.20f, 0.50f, 0.5f, 0.00f, 6, 0.0f,
+         0, 0, 0, 0, 0, 1.40f, 0.140f, 800, 2500, 3, 0},
+        {"LOW TOM", MD_DRUM, 4, 43, 0.30f, 3.0f, 0.15f, 0.30f, 0.5f, 0.35f, 18, 0.0f, 110, 80, 0.090f, 0.45f, 0.60f,
+         NB_},
+        {"MID TOM", MD_DRUM, 4, 48, 0.28f, 3.0f, 0.15f, 0.30f, 0.5f, 0.35f, 16, 0.0f, 150, 110, 0.080f, 0.40f, 0.60f,
+         NB_},
+        {"CLOSED HAT", MD_PLATE, 8, 94, 0.04f, 1.0f, 0.30f, 0.60f, 0.8f, 0.15f, 3, 0.2f,
+         0, 0, 0, 0, 0, 1.40f, 0.030f, 6000, 9000, 1, 1},
+        {"HIGH TOM", MD_DRUM, 4, 53, 0.26f, 3.0f, 0.15f, 0.30f, 0.5f, 0.35f, 14, 0.0f, 200, 150, 0.070f, 0.35f, 0.60f,
+         NB_},
+        {"OPEN HAT", MD_PLATE, 8, 94, 0.30f, 1.0f, 0.30f, 0.60f, 0.8f, 0.15f, 3, 0.2f,
+         0, 0, 0, 0, 0, 1.00f, 0.250f, 6000, 9000, 1, 2},
+        {"SWISH", MD_GONG, 8, 82, 0.80f, 2.0f, 0.30f, 0.50f, 0.75f, 0.15f, 4, 0.2f, 0, 0, 0, 0, 0,
+         0.40f, 0.700f, 3000, 8000, 1, 0},
+        {"SHAKER", MD_DRUM, 0, 60, 0.05f, 0.0f, 0.20f, 0.50f, 0.5f, 0.00f, 4, 0.0f,
+         0, 0, 0, 0, 0, 1.00f, 0.060f, 4000, 9000, 2, 0},
+        {"COWBELL", MD_BAR, 2, 73, 0.20f, 2.0f, 0.20f, 0.50f, 0.5f, 0.50f, 5, 0.0f, 540, 540, 0.01f, 0.18f, 0.35f,
+         NB_},
+    },
+    {   /* HAND: congas, bongos, tabla, frame drums, udu, shaker */
+        {"CONGA LOW", MD_DRUM, 10, 52, 0.45f, 3.0f, 0.15f, 0.40f, 0.5f, 0.90f, 18, 0.1f, 200, 188, 0.020f, 0.20f, 0.20f,
+         0.05f, 0.010f, 1500, 6000, 1, 0},
+        {"CONGA SLAP", MD_DRUM, 12, 57, 0.12f, 4.0f, 0.40f, 0.80f, 0.5f, 1.00f, 3, 0.5f,
+         0, 0, 0, 0, 0, 0.80f, 0.030f, 1500, 7000, 1, 0},
+        {"CONGA HIGH", MD_DRUM, 10, 57, 0.40f, 3.0f, 0.15f, 0.45f, 0.5f, 0.90f, 16, 0.1f, 230, 220, 0.020f, 0.18f, 0.20f,
+         0.05f, 0.010f, 1500, 6000, 1, 0},
+        {"BONGO LOW", MD_DRUM, 10, 64, 0.25f, 3.0f, 0.20f, 0.55f, 0.5f, 1.40f, 6, 0.2f,
+         0, 0, 0, 0, 0, 0.08f, 0.010f, 2000, 8000, 1, 0},
+        {"BONGO HIGH", MD_DRUM, 10, 70, 0.20f, 3.0f, 0.20f, 0.60f, 0.5f, 1.40f, 5, 0.2f,
+         0, 0, 0, 0, 0, 0.08f, 0.010f, 2000, 8000, 1, 0},
+        {"TABLA NA", MD_DRUM, 10, 62, 0.90f, 1.0f, 0.08f, 0.70f, 0.10f, 0.80f, 4, 0.1f, 0, 0, 0, 0, 0, NB_},
+        {"TABLA TIN", MD_DRUM, 10, 62, 0.15f, 2.0f, 0.30f, 0.60f, 0.10f, 0.80f, 5, 0.2f, 0, 0, 0, 0, 0, NB_},
+        {"TABLA GE", MD_DRUM, 8, 43, 0.60f, 2.0f, 0.15f, 0.30f, 0.5f, 0.80f, 14, 0.0f, 85, 112, 0.150f, 0.50f, 0.60f,
+         NB_},
+        {"FRAME DRUM", MD_DRUM, 10, 41, 0.70f, 4.0f, 0.12f, 0.25f, 0.5f, 1.00f, 30, 0.0f, 70, 65, 0.050f, 0.40f, 0.30f,
+         NB_},
+        {"FRAME TEK", MD_DRUM, 12, 69, 0.10f, 4.0f, 0.45f, 0.70f, 0.5f, 1.20f, 3, 0.4f,
+         0, 0, 0, 0, 0, 0.50f, 0.020f, 2500, 9000, 1, 0},
+        {"UDU", MD_BOWL, 6, 48, 0.70f, 2.0f, 0.20f, 0.30f, 0.5f, 0.70f, 25, 0.0f, 100, 150, 0.200f, 0.50f, 0.50f,
+         NB_},
+        {"SHAKER", MD_DRUM, 0, 60, 0.05f, 0.0f, 0.20f, 0.50f, 0.5f, 0.00f, 4, 0.0f,
+         0, 0, 0, 0, 0, 1.00f, 0.070f, 4000, 11000, 2, 0},
+    },
+};
+const char *eng_kit_drum(int kit, int k)
+{
+    if (kit <= KIT_OFF || kit >= NKIT)
+        return "";
+    return KIT[kit - 1][(uint32_t)k % 12u].name;
+}
+
 static void voice_start(int note, float vel, int32_t gate, int legato)
 {
     int i, best = 0, mode = weft_p[P_V_MODE], n = mode == VM_POLY ? nvoice_live : 1;
@@ -390,6 +498,14 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
         v->gate_left = gate;
         v->vel = vel;
         v->strike = 1;                   /* (struck at its first block) */
+        v->kd = (uint8_t)(note % 12);
+        v->choked = 0;
+        if (weft_p[P_KIT] > KIT_OFF && weft_p[P_KIT] < NKIT && KIT[weft_p[P_KIT] - 1][v->kd].choke == 1) {
+            int c;                       /* a closed hat stops an open one */
+            for (c = 0; c < NVOICE; c++)
+                if (c != best && vc[c].env[0].stage != ENV_IDLE && KIT[weft_p[P_KIT] - 1][vc[c].kd].choke == 2)
+                    vc[c].choked = 1;
+        }
         v->life = 0;
         weft_view.since = 0.0f;
         weft_view.vel = vel;
@@ -1336,6 +1452,10 @@ typedef struct {        /* a voice's sub-block, for voice_block (engine_hot.inc)
     float wg_d, wg_c, wg_g, wg_ap, wg_tap, buzz_t, burst, burst_c;   /* object B */
     float drive, drive_n, g1, k1, a0, da, pan;
     int v, nm, route, wg_t, f1t, live_in, f_open;   /* f_open: a low pass wide open, left out */
+    /* (0.3) a drum's layer: the tone's end pitch (cycles a sample), sweep and decay factors; the noise's decay, its
+     * filters, a burst's level and spacing; CRUNCH's levels (0: none); the layer's gain */
+    int kit, n_space;
+    float t_f1, t_sw, t_dec, n_dec, n_hp, n_lp, n_a0, crush, k_gain;
 } vb_t;
 
 typedef struct {        /* a block's settings for the voices, shared by both cores */
@@ -1347,6 +1467,8 @@ typedef struct {        /* a block's settings for the voices, shared by both cor
     float f1_cut, f1_k, f1_env, f1_key, f1_lfo, f1_vel, amp_lvl, amp_vel;
     float glide_c, bend_range, drift_amt, tune;
     int route, wg_t, f1t, trans, reed;
+    int kit;                             /* (0.3) the drum kit (KIT_OFF: none) */
+    float kit_tune, kit_dk, kit_snap, kit_tone, kit_crunch;
 } eb_t;
 
 #define LIM_T 0.65f                      /* the master limiter: where it begins (tanh(0.65) is 1.5 dB under) */
@@ -1405,6 +1527,23 @@ static void voice_sub(int v, const eb_t *g, int32_t *lr, uint32_t j, uint32_t m,
     }
     pitch = x->pitch + (float)g->trans + g->tune + bend_semi * g->bend_range + x->drift * g->drift_amt
             + md[D_PITCH] * 12.0f + (x->ch ? mpe_bend[x->ch] * (float)weft_p[P_MPE_RANGE] : 0.0f);
+    if (g->kit && x->strike) {           /* (0.3) a drum: its own strike, its layer started */
+        const drum_t *dr = &KIT[g->kit - 1][x->kd];
+        float len = fm_clampf(dr->hard * fm_exp2f(-g->velhard * (x->vel - 0.6f) * 3.0f), 1.0f, 600.0f);
+        float vf = 1.0f - g->amp_vel * (1.0f - x->vel);
+        x->strike = 0;
+        x->x_t = 0.0f;
+        x->x_len = len;
+        x->x_amp = g->strike * vf * 1.5707963f / len;
+        x->t_ph = 0.0f;
+        x->t_df = (dr->f0 - dr->f1) * fm_exp2f(g->kit_tune * (1.0f / 12.0f)) * INV_SR;
+        x->t_a = dr->tl * vf;
+        x->n_a = dr->nl * g->kit_snap * vf;
+        x->n_left = dr->bursts > 1 ? (uint8_t)(dr->bursts - 1) : 0;
+        x->n_next = (int32_t)((dr->bursts > 2 ? 0.011f : 0.035f) * WEFT_SR);
+        x->n_hl = x->n_z = 0.0f;
+        x->wg_left = 0;
+    }
     /* the strike: its length from HARDNESS (and harder with velocity), its height so its area is STRIKE's level */
     if (x->strike) {
         float len = fm_clampf(g->hard_len * fm_exp2f(-g->velhard * (x->vel - 0.6f) * 3.0f), 1.0f, 600.0f);
@@ -1436,7 +1575,22 @@ static void voice_sub(int v, const eb_t *g, int32_t *lr, uint32_t j, uint32_t m,
     ac.bri = fm_clampf(g->a.bri + md[D_A_BRIGHT], 0.0f, 1.0f);
     ac.pos = fm_clampf(g->a.pos + md[D_A_POS] * 0.25f, 0.02f, 0.5f);
     ac.ih = fm_clampf(g->a.ih + md[D_A_INHARM] * 0.5f, 0.0f, 1.0f);
-    if (g->la > 0.0f || md[D_A_LVL] > 0.0f || g->route != RT_PARALLEL)
+    if (g->kit) {                        /* (0.3) a drum's own body */
+        const drum_t *dr = &KIT[g->kit - 1][x->kd];
+        float dk = g->kit_dk * (x->choked ? 0.06f : 1.0f);
+        ac.model = dr->model;
+        ac.nm = dr->nm;
+        ac.t60 = fm_maxf(dr->t60 * dk, 0.005f);
+        ac.mat = dr->mat;
+        ac.pos = dr->pos;
+        ac.bri = fm_clampf(dr->bri + g->kit_tone * 0.4f + md[D_A_BRIGHT], 0.0f, 1.0f);
+        ac.ih = dr->ih;
+        ac.beat = 0.0f;
+        if (ac.nm > 0 && dr->la > 0.0f)
+            modes_coefs(x, midi_hz((float)dr->note + g->kit_tune + md[D_A_PITCH] * 12.0f), &ac);
+        else
+            ac.nm = 0;
+    } else if (g->la > 0.0f || md[D_A_LVL] > 0.0f || g->route != RT_PARALLEL)
         modes_coefs(x, midi_hz(pitch + g->a_semi + md[D_A_PITCH] * 12.0f), &ac);
     else
         ac.nm = 0;
@@ -1484,6 +1638,35 @@ static void voice_sub(int v, const eb_t *g, int32_t *lr, uint32_t j, uint32_t m,
     vb.pk_c = g->reed ? 0.25f : 0.08f;
     vb.drive = g->drive;
     vb.drive_n = g->drive_n;
+    vb.kit = g->kit;
+    if (g->kit) {                        /* (0.3) a drum: object A and the layer, nothing else; CRUNCH */
+        const drum_t *dr = &KIT[g->kit - 1][x->kd];
+        float dk = g->kit_dk * (x->choked ? 0.06f : 1.0f), tf = fm_exp2f(g->kit_tune * (1.0f / 12.0f));
+        float lp = fm_minf(dr->lp * fm_exp2f(g->kit_tone * 1.5f), 0.45f * WEFT_SR);
+        vb.la = dr->la * (1.0f + md[D_A_LVL]);
+        vb.lb = 0.0f;
+        vb.route = RT_PARALLEL;
+        vb.direct = 0.0f;
+        vb.pk_d = 1.0f;
+        vb.contact = dr->contact;
+        vb.hard_c = fm_minf(1.0f, 2.0f / dr->hard);
+        vb.bow = 0.0f;
+        vb.dust_p = 0.0f;
+        vb.t_f1 = dr->f1 * tf * INV_SR;
+        vb.t_sw = dr->sw > 0.0f ? fm_expf(-INV_SR / dr->sw) : 0.0f;
+        vb.t_dec = dr->tdec > 0.0f ? fm_expf(-6.9f * INV_SR / (dr->tdec * dk)) : 0.0f;
+        vb.n_dec = dr->ndec > 0.0f ? fm_expf(-6.9f * INV_SR / (dr->ndec * dk)) : 0.0f;
+        vb.n_hp = 1.0f - fm_expf(-6.2831853f * dr->hp * INV_SR);
+        vb.n_lp = 1.0f - fm_expf(-6.2831853f * lp * INV_SR);
+        vb.n_a0 = dr->nl * g->kit_snap * (1.0f - g->amp_vel * (1.0f - x->vel));
+        vb.n_space = (int32_t)((dr->bursts > 2 ? 0.011f : 0.035f) * WEFT_SR);
+        vb.crush = g->kit_crunch > 0.02f ? fm_exp2f(8.0f - g->kit_crunch * 5.0f) : 0.0f;   /* 256 .. 8 levels */
+        if (g->kit_crunch > 0.02f) {
+            vb.drive = fm_maxf(g->drive, 1.0f + g->kit_crunch * 5.0f);
+            vb.drive_n = 0.8f / fm_tanhf(vb.drive);
+        }
+        vb.k_gain = 1.0f;
+    }
     oct = g->f1_cut + g->f1_env * x->env[1].lvl + g->f1_key * (pitch - 60.0f) + g->f1_lfo * lfo_out[0]
           + g->f1_vel * (x->vel - 1.0f) + md[D_CUT1] * 5.0f;
     vb.g1 = g_of(20.0f * fm_exp2f(oct));
@@ -1673,6 +1856,12 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
     g.drift_amt = u7(weft_p[P_V_DRIFT]) * u7(weft_p[P_V_DRIFT]) * 0.35f;
     g.trans = weft_p[P_V_TRANS];
     g.tune = (float)weft_p[P_V_TUNE] * 0.01f;
+    g.kit = weft_p[P_KIT] > KIT_OFF && weft_p[P_KIT] < NKIT ? weft_p[P_KIT] : KIT_OFF;
+    g.kit_tune = (float)weft_p[P_KIT_TUNE];
+    g.kit_dk = fm_exp2f((float)(weft_p[P_KIT_DECAY] - 64) * (1.0f / 32.0f));   /* x0.25 .. x4 */
+    g.kit_snap = fm_exp2f((float)(weft_p[P_KIT_SNAP] - 64) * (1.0f / 32.0f));
+    g.kit_tone = (float)(weft_p[P_KIT_TONE] - 64) * (1.0f / 64.0f);            /* -1..1 */
+    g.kit_crunch = u7(weft_p[P_KIT_CRUNCH]);
     /* the sympathetic strings */
     u = u7(weft_p[P_SY_AMT]);
     sy.amt = u * u * 0.5f;

@@ -240,6 +240,47 @@ static HOT_AT __attribute__((noinline)) void HOT(voice_block)(vb_t *b, voice_t *
                 r[i] = (v + pq * v * v - pc * v * v * v) * ipd;
             }
         }
+        if (b->kit) {                    /* (0.3) a drum's layer: the swept tone and the noise bursts, in the middle */
+            float ph = x->t_ph, df = x->t_df, ta = x->t_a, na = x->n_a, hl = x->n_hl, z = x->n_z;
+            float f1 = b->t_f1, sw = b->t_sw, td = b->t_dec, nd = b->n_dec, hp = b->n_hp, lpc = b->n_lp, cr = b->crush;
+            int32_t nx = x->n_next;
+            int left = x->n_left;
+            if (ta > 1e-5f || na > 1e-5f || left)
+                for (i = 0; i < m; i++) {
+                    float c = 0.0f, nn;
+                    if (ta > 1e-5f) {
+                        ph += f1 + df;
+                        df *= sw;
+                        ph -= (float)(int32_t)ph;
+                        c = tsin_p(ph) * ta;
+                        ta *= td;
+                    }
+                    if (left && --nx <= 0) {   /* a clap's next burst */
+                        na = b->n_a0;
+                        nx = b->n_space;
+                        left--;
+                    }
+                    if (na > 1e-5f) {
+                        nn = noise();
+                        hl += (nn - hl) * hp;
+                        z += (nn - hl - z) * lpc;
+                        c += z * na;
+                        na *= nd;
+                    }
+                    if (cr > 0.0f)
+                        c = fm_floorf(c * cr + 0.5f) / cr;
+                    l[i] += c * b->k_gain;
+                    r[i] += c * b->k_gain;
+                }
+            x->t_ph = ph;
+            x->t_df = df;
+            x->t_a = ta;
+            x->n_a = na;
+            x->n_hl = fm_flush(hl);
+            x->n_z = fm_flush(z);
+            x->n_next = nx;
+            x->n_left = (uint8_t)left;
+        }
         if (lb > 0.0f || dir > 0.0f)     /* object B and the exciter heard direct: in the middle */
             for (i = 0; i < m; i++) {
                 float c = bo[i] * lb + (ex[i] * 2.0f + bw[i] * 0.3f) * dir;

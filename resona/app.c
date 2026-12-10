@@ -25,12 +25,12 @@
  * 52..59), the other channels the keys, program change 0..63 the factory presets. */
 #include "fastmath.h"
 #include "resona.h"
-#define WEFT_VERSION "0.2.5"
+#define WEFT_VERSION "0.3"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
        K_AMODE, K_ADIV, K_DTIME, K_TEMPO, K_OCT, K_SEMI, K_CENT, K_PCT, K_PHASE, K_VOICES,
-       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS, K_MTSRC, K_VIS, K_HUE, K_MODEL, K_WG, K_RT, K_SYCH, K_INH, K_BEAT, K_MIDICH, K_SCMODE, K_ROOT, K_SCALE, K_LT, K_KLT };
+       K_RATCH, K_CHANCE, K_STEPS, K_AVEL, K_CHMODE, K_DLMODE, K_WIDTH, K_EQF, K_BITS, K_MTSRC, K_VIS, K_HUE, K_MODEL, K_WG, K_RT, K_SYCH, K_INH, K_BEAT, K_MIDICH, K_SCMODE, K_ROOT, K_SCALE, K_LT, K_KLT, K_KIT };
 typedef struct {
     const char *name;
     int8_t lo, hi, def;
@@ -158,6 +158,8 @@ static const pinfo_t PI[NPARAM] = {
     {"KEY MODE", 0, NSCM - 1, 0, K_SCMODE}, {"ROOT", 0, 11, 0, K_ROOT}, {"SCALE", 0, NSCALE - 1, 0, K_SCALE},
     {"PRESS TO", 0, ND - 1, D_BOW, K_DEST}, {"PRESS AMT", -64, 63, 30, K_SIGNED},
     {"SLIDE TO", 0, ND - 1, D_A_BRIGHT, K_DEST}, {"SLIDE AMT", -64, 63, 40, K_SIGNED},
+    {"KIT", 0, NKIT - 1, KIT_OFF, K_KIT}, {"TUNE", -24, 24, 0, K_SEMI}, {"DECAY", 0, 127, 64, K_NUM},
+    {"SNAP", 0, 127, 64, K_NUM}, {"TONE", 0, 127, 64, K_NUM}, {"CRUNCH", 0, 127, 0, K_NUM},
 };
 _Static_assert(sizeof PI / sizeof PI[0] == NPARAM, "a PI entry for every parameter");
 
@@ -296,7 +298,7 @@ static void vine(int32_t x0, int32_t x1, int32_t y, float ph, uint16_t c)   /* a
 #define PX_SOUNDING (-3)                 /* VOICE: the voices sounding */
 #define PX_CODE (-4)                     /* MPE: (0.13.3) the sound's per-sample code from RAM or the flash (eng_code_ram) */
 enum { PIC_EXC, PIC_OBJA, PIC_OBJB, PIC_COUPLE, PIC_SYM, PIC_MIX, PIC_FILT, PIC_ENV, PIC_LFO, PIC_ARP, PIC_FX,
-       PIC_VOICE, PIC_MTX, PIC_MAC, PIC_VIS, PIC_SCALE, PIC_LIGHTS };
+       PIC_VOICE, PIC_MTX, PIC_MAC, PIC_VIS, PIC_SCALE, PIC_LIGHTS, PIC_KIT };
 typedef struct {
     const char *title;
     uint8_t pad, fam, pic, inst;
@@ -310,6 +312,8 @@ typedef struct {
 static const page_t PAGES[] = {
     {"EXCITER", 0, FAM_OSC, PIC_EXC, 0, {P_X_STRIKE, P_X_HARD, P_X_CONTACT, P_X_VELHARD, P_X_BOW, P_X_COLOUR, P_X_SWELL,
                                          P_X_DUST}},
+    {"DRUMS", 0, FAM_OSC, PIC_KIT, 1, {P_KIT, P_KIT_TUNE, P_KIT_DECAY, P_KIT_SNAP, P_KIT_TONE, P_KIT_CRUNCH, PX_NONE,
+                                       PX_NONE}},
     {"OBJECT A", 1, FAM_OSC, PIC_OBJA, 0, {P_OA_MODEL, P_OA_SEMI, P_OA_DECAY, P_OA_MATERIAL, P_OA_INHARM, P_OA_POS,
                                            P_OA_BRIGHT, P_OA_LVL}},
     {"OBJECT A 2", 1, FAM_OSC, PIC_OBJA, 1, {P_OA_FINE, P_OA_MODES, P_OA_SPREAD, P_OA_BEAT, P_OA_PICKUP, P_OA_KEYDEC,
@@ -363,7 +367,7 @@ static const page_t PAGES[] = {
 #define PAD_NEXT 15
 static const uint8_t PAD_FAM[NPAD] = {FAM_OSC, FAM_OSC, FAM_OSC, FAM_SHAPE, FAM_SHAPE, FAM_FILT, FAM_FILT, FAM_FX,
                                       FAM_MOD, FAM_MOD, FAM_MTX, FAM_MTX, FAM_FX, FAM_SHAPE, FAM_PAGE, FAM_PAGE};
-static const char *const SUB_TITLE[] = {"EXCITER: STRIKE, BOW, DUST", "OBJECT A: MODAL", "OBJECT A: MORE",
+static const char *const SUB_TITLE[] = {"EXCITER: STRIKE, BOW, DUST", "DRUM KITS: A DRUM A KEY", "OBJECT A: MODAL", "OBJECT A: MORE",
                                         "OBJECT B: STRING OR TUBE", "COUPLING", "SYMPATHETIC STRINGS",
                                         "MIXER", "FILTER", "AMP", "ARPEGGIATOR", "ARP RHYTHM", "ENVELOPE 1 / AMP",
                                         "ENVELOPE 2 / FILTERS", "ENVELOPE 3", "ENVELOPE 4", "LFO 1 / FILTER 1",
@@ -475,6 +479,7 @@ static void param_text(int p, int v, char *b, int short_dest)
     case K_MTSRC: text_cat(b, MS_NAME[(uint32_t)v % NMS]); break;
     case K_VIS: text_cat(b, VIS_NAME[(uint32_t)v % NVIS]); break;
     case K_LT: text_cat(b, LT_NAME[(uint32_t)v % NLT]); break;
+    case K_KIT: text_cat(b, v == KIT_STUDIO ? "STUDIO" : v == KIT_LOFI ? "LOFI" : v == KIT_HAND ? "HAND" : "OFF"); break;
     case K_KLT: text_cat(b, v == 0 ? "NOTES ONLY" : v == 1 ? "ALWAYS LIT" : "LIT + SHOW"); break;
     case K_HUE:
         if (v)
@@ -511,14 +516,14 @@ static void param_text(int p, int v, char *b, int short_dest)
 
 /* ------------------------------------------------------------ presets --- */
 /* 64 factory sounds (each the defaults with a few values changed) and 64 of the player's (SAVE + white key) */
-#define NFACTORY 64
+#define NFACTORY 72                      /* (0.3: the DRUMS bank has 8) */
 #define NUSER 64
 /* the presets in turn: the factory's 64 (four banks of 16: MALLETS, BELLS, KEYS, PADS; program change 0..63 picks
  * them), then the player's 64 */
 #define WEFT_BASE 0
 #define USER_BASE NFACTORY
 #define NPRESET (USER_BASE + NUSER)
-static const char *const BANK_NAME[NFACTORY / 16] = {"MALLETS", "BELLS", "KEYS", "PADS"};
+static const char *const BANK_NAME[(NFACTORY + 15) / 16] = {"MALLETS", "BELLS", "KEYS", "PADS", "DRUMS"};
 typedef struct {
     const char *name;
     int16_t set[64];                     /* param, value, ... , -1 */
@@ -536,6 +541,9 @@ typedef struct {
                                    P_L1 + 8 * (n) + L_DEST, dst, P_L1 + 8 * (n) + L_DEPTH, dep
 #define MT(k, s, d, amt) P_MT + 4 * (k) + MT_SRC, s, P_MT + 4 * (k) + MT_DST, d, P_MT + 4 * (k) + MT_AMT, amt
 #define NOSTRIKE P_X_STRIKE, 0
+/* (0.3) a drum kit: struck hard, eight voices, the amp held open, the filter open, nothing else sounding */
+#define KITP(k) P_KIT, k, HIT(110, 20, 0), P_X_VELHARD, 70, P_AMP_VEL, 90, P_V_VOICES, NVOICE, AMP(0, 127, 127, 127), \
+                P_OB_LVL, 0, P_CP_DIRECT, 0, P_SY_AMT, 0, P_V_DRIFT, 0
 static const factory_t FACTORY[] = {
     /* MALLETS */
     {"WOOD BAR", {END}},
@@ -659,6 +667,16 @@ static const factory_t FACTORY[] = {
     {"DUST DRONE", {OA(MD_BOWL, 124, 10, 28, 54), P_OA_SEMI, -12, NOSTRIKE, BOW(40, 30, 110), P_X_DUST, 40,
                     P_OA_BEAT, 20, P_OA_SPREAD, 120, P_SY_AMT, 50, P_SY_CHORD, 4, AMP(0, 127, 127, 110), HALL(75, 122),
                     END}},
+    /* DRUMS (0.3): a drum a key, C kick to B (DRUMS page: EXCITER twice) */
+    {"STUDIO KIT", {KITP(KIT_STUDIO), HALL(12, 50), END}},
+    {"ROOM KIT", {KITP(KIT_STUDIO), P_KIT_DECAY, 74, HALL(34, 80), P_RV_PRE, 20, END}},
+    {"LOFI KIT", {KITP(KIT_LOFI), P_KIT_CRUNCH, 50, P_LO_BITS, 60, P_LO_RATE, 40, P_F1_CUT, 104, HALL(14, 40), END}},
+    {"TAPE KIT", {KITP(KIT_LOFI), P_KIT_CRUNCH, 80, P_KIT_TONE, 40, P_LO_BITS, 80, P_LO_RATE, 60, P_F1_CUT, 96,
+                  P_TP_WOW, 40, END}},
+    {"HAND DRUMS", {KITP(KIT_HAND), HALL(20, 64), END}},
+    {"TABLA AND FRAME", {KITP(KIT_HAND), P_KIT_TUNE, -2, P_KIT_DECAY, 70, HALL(10, 40), END}},
+    {"CONGA ROOM", {KITP(KIT_HAND), P_KIT_TONE, 74, HALL(40, 96), P_RV_PRE, 16, END}},
+    {"DUSTY HANDS", {KITP(KIT_HAND), P_KIT_CRUNCH, 60, P_KIT_TONE, 44, P_LO_BITS, 60, P_LO_RATE, 30, HALL(18, 50), END}},
 };
 _Static_assert(sizeof FACTORY / sizeof FACTORY[0] == NFACTORY, "every factory preset there");
 
@@ -850,12 +868,17 @@ static void preset_recall(int i)
 /* (0.13) a bank at a time: the factory's four, the player's four, 16 each. Each starts at a multiple of 16 */
 static void preset_jump(int dir)
 {
-    int p = ui.preset;
+    int p = ui.preset, base = p >= USER_BASE ? USER_BASE : 0, start = base + (p - base) / 16 * 16;   /* (0.3: the
+                                          * factory's last bank is short, so the player's start at USER_BASE) */
     if (dir > 0)
-        p = (p / 16 + 1) * 16;
+        p = start + 16 < (base ? NPRESET : USER_BASE) ? start + 16 : (base ? 0 : USER_BASE);
+    else if (p != start)
+        p = start;
+    else if (start > base)
+        p = start - 16;
     else
-        p = p % 16 ? p / 16 * 16 : p - 16;
-    preset_recall((p % NPRESET + NPRESET) % NPRESET);
+        p = base ? (USER_BASE - 1) / 16 * 16 : USER_BASE + (NUSER - 1) / 16 * 16;
+    preset_recall(p);
 }
 static void preset_step(int e, int fast)  /* a turn: one at a time, or a bank at a time (fast, or SAVE held) */
 {
@@ -1210,7 +1233,7 @@ void app_say(const char *a, const char *b)
 /* ------------------------------------------------------------ editing --- */
 static void set_page(int pg)
 {
-    char t[24];
+    char t[48];
     ui.page = (pg % NPAGE + NPAGE) % NPAGE;
     ui.pad_page[PAGES[ui.page].pad] = ui.page;
     ui.touched = -1;
@@ -2674,6 +2697,25 @@ static void draw_visual(float dt)
     }
 }
 
+static void pic_kit(uint16_t c)          /* which key plays which drum: an octave, C to B, the newest lit */
+{
+    static const char *const KN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    int k, kit = weft_p[P_KIT], hit = eng_voices() > 0 && weft_view.since < 0.4f ? weft_view.note % 12 : -1;
+    if (kit <= KIT_OFF || kit >= NKIT) {
+        cv_text(10, 8, &FONT_S, "KIT OFF: THE KEYS PLAY NOTES", C_GRAY);
+        cv_text(10, 30, &FONT_XS, "TURN KIT FOR STUDIO, LOFI OR HAND", C_DIM);
+        flower(206, 50, 16.0f, 6, 0.3f, c, C_SUN);
+        return;
+    }
+    for (k = 0; k < 12; k++) {
+        int32_t x = 4 + (k / 6) * 118, y = 2 + (k % 6) * 13;
+        uint16_t t = k == hit ? c : C_GRAY;
+        if (k == hit)
+            flower(x + 5, y + 6, 8.0f, 5, weft_view.since * 6.0f, c, C_SUN);
+        cv_text(x + 14, y, &FONT_XS, KN[k], k == hit ? c : C_DIM);
+        cv_text(x + 36, y, &FONT_XS, eng_kit_drum(kit, k), t);
+    }
+}
 static uint16_t intro_mix(uint16_t c, uint16_t to, float f);
 static uint16_t lk_rgb(uint8_t c)       /* a Launchkey palette colour, as the screen shows it */
 {
@@ -2728,6 +2770,7 @@ static void draw_picture(void)
     case PIC_FX: bars(pg->p, 4, c); break;
     case PIC_VOICE: pic_voice(c); break;
     case PIC_LIGHTS: pic_lights(c); break;
+    case PIC_KIT: pic_kit(c); break;
     case PIC_MTX: pic_matrix(pg->inst, c); break;
     case PIC_MAC: bars(pg->p, 8, c); break;
     default: break;
@@ -3068,6 +3111,8 @@ int app_expect(const char *what, int *got)
         eng_pk = 0.0f;
     } else if (!strcmp(what, "padcol")) /* the colour last sent to the shown module's pad (3: white) */
         *got = lt_sent[PAGES[ui.page].pad];
+    else if (!strcmp(what, "kit"))       /* (0.3) the drum kit (0 off) */
+        *got = weft_p[P_KIT];
     else if (!strcmp(what, "away"))      /* 1: the Launchkey is in the other unit's mode (this one quiet on it) */
         *got = mi_away;
     else if (!strcmp(what, "lights"))

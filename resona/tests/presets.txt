@@ -897,3 +897,115 @@ key 9 up
 key 11 up
 wait 2500
 wavstop
+midi C1 40 00
+wait 200
+expect pkreset 0
+wav p64.wav
+key 7 down 100
+key 9 down 90
+key 11 down 80
+wait 3000
+expect sounding 1
+key 7 up
+key 9 up
+key 11 up
+wait 2500
+wavstop
+midi C1 41 00
+wait 200
+expect pkreset 0
+wav p65.wav
+key 7 down 100
+key 9 down 90
+key 11 down 80
+wait 3000
+expect sounding 1
+key 7 up
+key 9 up
+key 11 up
+wait 2500
+wavstop
+midi C1 42 00
+wait 200
+expect pkreset 0
+wav p66.wav
+key 7 down 100
+key 9 down 90
+key 11 down 80
+wait 3000
+expect sounding 1
+key 7 up
+key 9 up
+key 11 up
+wait 2500
+wavstop
+midi C1 43 00
+wait 200
+expect pkreset 0
+wav p67.wav
+key 7 down 100
+key 9 down 90
+key 11 down 80
+wait 3000
+expect sounding 1
+key 7 up
+key 9 up
+key 11 up
+wait 2500
+wavstop
+midi C1 44 00
+wait 200
+expect pkreset 0
+wav p68.wav
+key 7 down 100
+key 9 down 90
+key 11 down 80
+wait 3000
+expect sounding 1
+key 7 up
+key 9 up
+key 11 up
+wait 2500
+wavstop
+midi C1 45 00
+wait 200
+expect pkreset 0
+wav p69.wav
+key 7 down 100
+key 9 down 90
+key 11 down 80
+wait 3000
+expect sounding 1
+key 7 up
+key 9 up
+key 11 up
+wait 2500
+wavstop
+midi C1 46 00
+wait 200
+expect pkreset 0
+wav p70.wav
+key 7 down 100
+key 9 down 90
+key 11 down 80
+wait 3000
+expect sounding 1
+key 7 up
+key 9 up
+key 11 up
+wait 2500
+wavstop
+midi C1 47 00
+wait 200
+expect pkreset 0
+wav p71.wav
+key 7 down 100
+key 9 down 90
+key 11 down 80
+wait 3000
+expect sounding 1
+key 7 up
+key 9 up
+key 11 up
+wait 2500
+wavstop

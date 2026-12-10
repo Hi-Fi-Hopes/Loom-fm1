@@ -68,6 +68,9 @@ enum {
     P_KEEP_END,                          /* (P_VIS_MODE .. here: not the sound's) */
     /* the sound's own answer to pressure and slide (CC 74), per note with MPE */
     P_PRESS_DST = P_KEEP_END, P_PRESS_AMT, P_SLIDE_DST, P_SLIDE_AMT,
+    /* (0.3) drum kits: a drum a key (the note's place in its octave), each its own object and a layer of tone and
+     * noise (kick, snare, hats); OFF plays the sound as usual */
+    P_KIT, P_KIT_TUNE, P_KIT_DECAY, P_KIT_SNAP, P_KIT_TONE, P_KIT_CRUNCH,
     NPARAM
 };
 /* an envelope's and an LFO's own parameters, from its base */
@@ -77,6 +80,8 @@ enum { L_SHAPE, L_RATE, L_DLY, L_FADE, L_KEY, L_PHASE, L_DEST, L_DEPTH };
 #define NMT 8
 #define NMAC 8
 enum { MT_SRC, MT_DST, MT_AMT, MT_VIA };
+/* the drum kits (P_KIT) */
+enum { KIT_OFF, KIT_STUDIO, KIT_LOFI, KIT_HAND, NKIT };
 /* the light show's modes (P_LT_MODE) */
 enum { LT_OFF, LT_CHASE, LT_MARQUEE, LT_SLOTS, LT_JACKPOT, LT_RAINBOW, LT_SPARKLE, LT_PULSE, NLT };
 enum { VIS_SCOPE, VIS_ORBIT, VIS_SPECTRUM, VIS_RINGS, VIS_WEAVE, VIS_STARS, NVIS };
@@ -150,8 +155,9 @@ void eng_isr_sustain(int on);
 void eng_isr_all_off(void);
 extern volatile float eng_ext_bpm;   /* MIDI clock's tempo while it comes; 0 none (app.c midi_in sets it) */
 int eng_voices(void);                    /* voices sounding */
-int eng_held(void);
-uint32_t eng_note_keys(int base, uint32_t *gated);   /* the sounding notes as the FM-1's keys' bits */                      /* notes held (or latched) for the arpeggiator */
+int eng_held(void);                      /* notes held (or latched) for the arpeggiator */
+uint32_t eng_note_keys(int base, uint32_t *gated);   /* the sounding notes as the FM-1's keys' bits */
+const char *eng_kit_drum(int kit, int k);   /* (0.3) the name of kit's drum k (0..11: C..B) */
 /* the pictures: object A's modes as the newest voice plays them (ratio to the note, level 0..1), and names */
 int eng_modes_view(float *ratio, float *level, int n);
 float eng_model_ratio(int model, int k);   /* a model's mode k (before INHARM), for the pictures */
