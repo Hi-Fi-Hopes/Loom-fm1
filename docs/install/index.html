@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- Phone and tablet installer for loom-fm1 firmwares (Chapmania, KEE, Loom). The update protocol is fm1-base's
+     web/fm1ota.js, fm1pkg.js and fm1ports.js (Charles Vestal, Leo Kuroshita, Chris Farrell; MPL-2.0), copied unchanged
+     from fm1-base 30397702. It installs into a running fm1-base firmware or into m-bootloader's MIDI mode. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FM1 installer for phone and tablet</title>
+<style>
+  :root { --bg: #111317; --fg: #e8e6e1; --dim: #8a8c90; --accent: #7fb6a4; --warn: #e0a060; --bad: #e07070; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 24px; margin: 0 0 8px; }
+  h2 { font-size: 18px; margin: 28px 0 8px; }
+  p, li { margin: 6px 0; }
+  .small { font-size: 14px; color: var(--dim); }
+  .card { border: 1px solid #2a2d33; border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 12px 18px; background: var(--accent); color: #0b0d10; width: 100%; margin: 6px 0; }
+  button.plain { background: none; color: var(--fg); border: 1px solid #3a3d44; font-weight: 500; }
+  button.pick[aria-pressed="true"] { outline: 2px solid var(--accent); }
+  button:disabled { opacity: .45; }
+  input[type=file] { font: inherit; font-size: 15px; color: var(--fg); width: 100%; }
+  progress { width: 100%; height: 18px; accent-color: var(--accent); }
+  #alert { color: var(--bad); font-weight: 600; }
+  #chosen { font-weight: 600; }
+  .warn { color: var(--warn); }
+  pre { font-size: 12px; color: var(--dim); white-space: pre-wrap; max-height: 220px; overflow: auto; background: #0b0c0f; padding: 8px; border-radius: 6px; }
+  label.check { display: flex; gap: 10px; align-items: flex-start; }
+  label.check input { margin-top: 5px; width: 20px; height: 20px; accent-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>FM1 installer</h1>
+  <p class="small">For Android (Chrome) and iPad or iPhone (the free MIDIWeb Browser app). Installs loom-fm1 firmwares over USB MIDI into a unit with m-bootloader, or into one already running a loom-fm1 firmware.</p>
+  <p id="nomidi" class="warn" hidden>This browser has no Web MIDI. On Android use Chrome. On iPad or iPhone open this page in the MIDIWeb Browser app. Safari cannot do it.</p>
+
+  <h2>1. Choose the firmware</h2>
+  <div id="builds"></div>
+  <p class="small">Or a .fwsc file on this device:</p>
+  <input type="file" id="file" accept=".fwsc,application/octet-stream">
+  <p id="chosen"></p>
+
+  <h2>2. Put the FM1 in recovery mode and connect it</h2>
+  <ol>
+    <li>Switch the FM1 off.</li>
+    <li>Hold <strong>PLAY</strong> and switch it on. The recovery menu opens.</li>
+    <li>Choose <strong>MIDI MODE</strong>. The screen says it is waiting.</li>
+    <li>Plug the FM1 into the phone or tablet with a USB-C data cable (an OTG adapter on older phones, the camera adapter on a Lightning iPhone).</li>
+  </ol>
+  <p class="small">A unit already running Chapmania, KEE or Loom can also be installed without the recovery menu: just plug it in. The recovery menu route is the safer one, because nothing else is running.</p>
+
+  <h2>3. Install</h2>
+  <label class="check"><input type="checkbox" id="bakok"><span>This unit has a full backup on my computer (M-Flasher), and the FM1 is charged.</span></label>
+  <button type="button" id="go" disabled>Install</button>
+  <progress id="bar" max="100" value="0"></progress>
+  <p id="status" role="status"></p>
+  <p id="alert" role="alert"></p>
+  <div id="portpick" hidden class="card">
+    <p>The FM1 was not found under the usual names. If one of these ports is the FM1, try it:</p>
+    <div id="portlist"></div>
+  </div>
+  <p class="small">Keep this page in front and the screen on until it says done (about 2 to 4 minutes). Do not unplug while it is writing. If it stops halfway, the unit is safe: switch it on with PLAY held, choose MIDI MODE again and press Install again.</p>
+  <details><summary class="small">Log</summary><pre id="log"></pre></details>
+
+  <h2>Not for this page</h2>
+  <p class="small">Full-flash backups and restores, the stock M-VAVE firmware and m-bootloader itself: use M-Flasher on the computer.</p>
+  <p class="small">Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita, Hügelton Instruments), MPL-2.0. m-bootloader by Julius Vitkauskas (MIT). M-VAVE and FM-1 are trademarks of their owners. Source: <a href="https://github.com/Hi-Fi-Hopes/loom-fm1" style="color:var(--accent)">github.com/Hi-Fi-Hopes/loom-fm1</a></p>
+</main>
+<script type="module">
+import { Updater } from "./fm1ota.js";
+import { productOf, logicalImage, checkUfw } from "./fm1pkg.js";
+
+const $ = (id) => document.getElementById(id);
+const log = (t) => { const el = $("log"); el.append(t + "\n"); el.scrollTop = el.scrollHeight; };
+const say = (t) => { $("alert").textContent = ""; $("status").textContent = t; };
+const bad = (t) => { $("status").textContent = ""; $("alert").textContent = t; };
+
+/* firmware families by package identity (fm1.toml id_prefix) */
+const FAMILY = [[/^FM-1_47/, "Loom"], [/^FM-1_48/, "Chapmania"], [/^FM-1_49/, "KEE"]];
+const familyOf = (id) => { for (const [re, n] of FAMILY) if (re.test(id)) return n; return null; };
+const IS_STOCK = (p) => /^FM-1_0\d\d$/.test(p);
+
+let chosen = null;            /* { label, image, product } */
+let writing = false;
+
+if (!navigator.requestMIDIAccess) $("nomidi").hidden = false;
+
+function refresh() { $("go").disabled = writing || !chosen || !$("bakok").checked; }
+$("bakok").addEventListener("change", refresh);
+
+function take(raw, label) {
+  chosen = null;
+  try {
+    const product = productOf(raw);
+    if (product === "FM-1_099") throw new Error("That is the m-bootloader package. Install m-bootloader with M-Flasher on the computer.");
+    if (IS_STOCK(product)) throw new Error("That is M-VAVE's stock firmware. Go back to stock with M-Flasher (Restore a backup) on the computer.");
+    if (!familyOf(product)) throw new Error(`That package (${product}) is not a loom-fm1 firmware. This page only installs Chapmania, KEE and Loom.`);
+    const image = logicalImage(raw);
+    checkUfw(image);
+    chosen = { label, image, product };
+    $("chosen").textContent = `Ready: ${label}`;
+    say("");
+  } catch (e) {
+    $("chosen").textContent = "";
+    bad(e.message || String(e));
+  }
+  refresh();
+}
+
+/* the builds hosted beside this page */
+(async () => {
+  try {
+    const r = await fetch("builds/builds.json", { cache: "no-cache" });
+    const list = await r.json();
+    for (const b of list) {
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "plain pick"; btn.setAttribute("aria-pressed", "false");
+      btn.textContent = `${b.name} ${b.version}  (${b.unit})`;
+      btn.addEventListener("click", async () => {
+        document.querySelectorAll("button.pick").forEach((x) => x.setAttribute("aria-pressed", "false"));
+        btn.setAttribute("aria-pressed", "true");
+        $("file").value = "";
+        say(`Loading ${b.name} ${b.version}...`);
+        try {
+          const f = await fetch("builds/" + b.file, { cache: "no-cache" });
+          if (!f.ok) throw new Error(`HTTP ${f.status}`);
+          take(new Uint8Array(await f.arrayBuffer()), `${b.name} ${b.version}`);
+        } catch (e) { bad(`Could not load ${b.file}: ${e.message}`); }
+      });
+      $("builds").append(btn);
+    }
+  } catch (e) { $("builds").textContent = "No hosted builds found. Choose a file instead."; }
+})();
+
+$("file").addEventListener("change", async (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  document.querySelectorAll("button.pick").forEach((x) => x.setAttribute("aria-pressed", "false"));
+  take(new Uint8Array(await f.arrayBuffer()), f.name);
+});
+
+/* ports the user said are the FM1 */
+const allowed = new Set();
+const updater = (midi) => { const up = new Updater(midi, log); allowed.forEach((n) => up.allow(n)); return up; };
+
+function showPorts(midi) {
+  const up = updater(midi);
+  const names = up.ports();
+  $("portlist").replaceChildren(...names.map((n) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "plain"; b.textContent = `Try "${n}"`;
+    b.addEventListener("click", async () => {
+      allowed.add(n);
+      b.disabled = true;
+      const id = await updater(midi).probe(n).catch(() => null);
+      b.textContent = id ? `"${n}" answered as ${id.text}. Press Install.` : `"${n}" did not answer.`;
+    });
+    return b;
+  }));
+  if (!names.length) $("portlist").textContent = "No MIDI ports at all: check the cable is a data cable and the adapter is plugged in firmly.";
+  $("portpick").hidden = false;
+}
+
+let wake = null;
+async function keepAwake(on) {
+  try {
+    if (on && "wakeLock" in navigator) wake = await navigator.wakeLock.request("screen");
+    else if (!on && wake) { await wake.release(); wake = null; }
+  } catch (_) { /* not offered: the user keeps the screen on */ }
+}
+window.addEventListener("beforeunload", (e) => { if (writing) { e.preventDefault(); e.returnValue = "Still installing"; } });
+
+$("go").addEventListener("click", async () => {
+  if (!chosen) return;
+  let midi;
+  try { midi = await navigator.requestMIDIAccess({ sysex: true }); }
+  catch (e) { bad("MIDI with SysEx was not allowed. Allow MIDI for this site (the lock icon in the address bar, then Permissions) and press Install again."); return; }
+  const { image, product, label } = chosen;
+  writing = true; refresh(); $("portpick").hidden = true; $("bar").value = 0;
+  await keepAwake(true);
+  log(`install ${label} (${product})`);
+  const step = (k, a, b, pct) => {
+    if (k !== "write" || (pct == null && a % 100 === 0)) log(`${k} ${a ?? ""}`);
+    if (k === "start") say(`Found the FM1 running ${a}. Starting the update...`);
+    if (k === "verify") say("The FM1 is checking the package...");
+    if (k === "loader") say("The FM1 is restarting into its update mode...");
+    if (k === "mode") say("Writing...");
+    if (k === "write") {
+      const p = pct != null ? pct : Math.min(99, (b / (image.length * 2)) * 100);
+      $("bar").value = Math.min(99, p);
+      say(`Writing... ${Math.round($("bar").value)}%`);
+    }
+    if (k === "reboot") say("Written. Waiting for the FM1 to start the new firmware...");
+    if (k === "done") { $("bar").value = 100; say(`Done. The FM1 is running ${label} (${a}).`); }
+  };
+  try {
+    const up = updater(midi);
+    const ota = await up.find((id) => /^ota-/i.test(id.model));
+    if (ota) {
+      ota.link.close();
+      log(`update mode: ${ota.id.text}`);
+      say(`Found the FM1 in update mode (${ota.id.text}). Writing...`);
+      const done = await up.resume(image, step, product);
+      if (!done) bad("The FM1 stopped before the end. Nothing is lost: choose MIDI MODE again on the FM1 and press Install again.");
+    } else {
+      const dev = await up.findAny((id) => !/^ota-/i.test(id.model));
+      if (!dev) { const e = new Error("FM1 not found"); e.code = "notfound"; throw e; }
+      dev.link.close();
+      const now = dev.id.text, fam = familyOf(now), want = familyOf(product);
+      log(`running: ${now}`);
+      if (IS_STOCK(now) || !fam) throw new Error(`This FM1 runs ${now}, which this page does not update. Use the recovery menu: switch on holding PLAY, choose MIDI MODE, then press Install.`);
+      if (fam !== want && !confirm(`This FM1 is running ${fam}. Replace it with ${label}?`)) { say("Cancelled. Nothing was written."); return; }
+      await up.install(image, product, step);
+    }
+  } catch (e) {
+    const code = e && e.code;
+    if (code === "notfound") { bad("No FM1 found. Is it in MIDI MODE (or running Chapmania, KEE or Loom) and plugged in with a data cable?"); showPorts(midi); }
+    else if (code === "mismatch") bad(`Written, but the FM1 now reports ${e.detail}. Switch it off and on and check the version on its screen.`);
+    else if (code === "lost") bad("The USB connection dropped. Plug it back in. If the FM1 shows the recovery menu, choose MIDI MODE and press Install again.");
+    else if (code === "noreturn") bad("Written, but the FM1 did not come back. Switch it off and on.");
+    else if (code === "foreign") bad("The FM1 is in M-VAVE's own update mode, which only takes M-VAVE firmware. Switch it off, then on with PLAY held, choose MIDI MODE and try again.");
+    else bad((e && e.message) || String(e));
+    log(String((e && e.stack) || e));
+  } finally {
+    writing = false; refresh();
+    await keepAwake(false);
+  }
+});
+</script>
+</body>
+</html>
