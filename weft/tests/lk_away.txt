@@ -1,0 +1,11 @@
+# Chapmania 0.19.3: the Launchkey in the other unit's mode (encoders on ch 16): this unit blanks its encoder texts
+# once and then sends nothing (turning a value here sends no text); its own channel (15) again: everything redrawn
+wait 7600
+midi BE 15 41
+wait 500
+midi BF 15 41
+wait 300
+turn K1 3
+wait 500
+midi BE 16 41
+wait 500

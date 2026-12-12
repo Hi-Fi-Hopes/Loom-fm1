@@ -1,0 +1,100 @@
+# Chapmania 0.9: the FM engine on oscillator 1 (fm.wav): TABLE past the wavetables, then its own page
+wait 7600
+expect page 0
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+wait 50
+expect p0 16
+shot fm_osc.png
+midi 9E 24 7F
+midi 8E 24 00
+wait 30
+expect page 1
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+wait 50
+expect p208 3
+wav fm.wav
+midi 90 3C 64
+wait 800
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+wait 800
+shot fm_page.png
+expect voices 1
+expect peak_db_max 0.5
+midi 80 3C 00
+wait 300
+wavstop

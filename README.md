@@ -41,6 +41,11 @@ Not yet: unison, the 8-slot mod matrix, the mod-assign button, effects, per-sect
 | SEL + PRESET | Browse the presets (hold SEL, turn PRESET) |
 | OCT- / OCT+ | Octave |
 
+## Weft (in weft/)
+
+A second firmware in this repository: a module-page synth built from Loom's sound. Pads on a controller (a Launchkey
+Mini MK4) pick a module, its eight encoders turn that module's eight values. See [weft/README.md](weft/README.md).
+
 ## Building
 
     git clone --recursive https://github.com/Hi-Fi-Hopes/loom-fm1

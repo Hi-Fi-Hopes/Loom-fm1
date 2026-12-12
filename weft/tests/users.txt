@@ -1,0 +1,86 @@
+# Chapmania 0.10 (0.12 numbering; 0.13 bank jumps): 64 user slots: USER 1 and USER 33 stored (SAVE + white key 1 on a preset of that bank), kept over a reboot
+wait 7600
+midi C0 7F
+wait 100
+midi BE 34 47
+wait 30
+midi BE 34 47
+wait 30
+midi BE 34 47
+wait 30
+midi BE 34 47
+wait 30
+midi BE 34 47
+wait 30
+midi BE 34 47
+wait 30
+midi BE 34 47
+wait 30
+wait 100
+expect preset 224
+midi 9E 29 7F
+midi 8E 29 00
+wait 30
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+wait 50
+expect cutoff 39
+press SAVE
+key 0 down
+wait 20
+key 0 up
+release SAVE
+wait 100
+midi BE 34 47
+wait 30
+midi BE 34 47
+wait 30
+wait 100
+expect preset 256
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+wait 50
+expect cutoff 28
+press SAVE
+key 0 down
+wait 20
+key 0 up
+release SAVE
+wait 100
+expect preset 256
+reboot
+wait 7600
+midi C0 7F
+wait 100
+midi BE 34 47
+wait 30
+midi BE 34 47
+wait 30
+midi BE 34 47
+wait 30
+midi BE 34 47
+wait 30
+midi BE 34 47
+wait 30
+midi BE 34 47
+wait 30
+midi BE 34 47
+wait 30
+wait 100
+expect preset 224
+expect cutoff 39
+midi BE 34 47
+wait 30
+midi BE 34 47
+wait 30
+wait 100
+expect preset 256
+expect cutoff 28

@@ -1,0 +1,227 @@
+# 0.15: the keys' scale (KEY MODE, ROOT, SCALE: the ARP pad's third page), kept across presets
+wait 7600
+# OFF: a note plays as it is
+midi 90 3D 64
+wait 100
+expect lastnote 61
+midi 80 3D 00
+midi B0 7B 00
+wait 100
+midi 9E 2B 7F
+midi 8E 2B 00
+wait 60
+midi 9E 2B 7F
+midi 8E 2B 00
+wait 60
+midi 9E 2B 7F
+midi 8E 2B 00
+wait 60
+wait 300
+expect page 34
+expect p247 0
+# SNAP, root D, MAJOR
+midi BE 15 41
+midi BE 15 41
+wait 200
+expect p247 1
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+wait 200
+expect p248 2
+shot scale_d_major.png
+midi 90 3C 64
+wait 100
+expect lastnote 59
+midi 80 3C 00
+midi B0 7B 00
+wait 100
+midi 90 3F 64
+wait 100
+expect lastnote 62
+midi 80 3F 00
+midi B0 7B 00
+wait 100
+midi 90 41 64
+wait 100
+expect lastnote 64
+midi 80 41 00
+midi B0 7B 00
+wait 100
+midi 90 3E 64
+wait 100
+expect lastnote 62
+midi 80 3E 00
+midi B0 7B 00
+wait 100
+# SNAP UP
+midi BE 15 41
+midi BE 15 41
+wait 200
+expect p247 2
+midi 90 3C 64
+wait 100
+expect lastnote 61
+midi 80 3C 00
+midi B0 7B 00
+wait 100
+# SNAP DOWN
+midi BE 15 41
+midi BE 15 41
+wait 200
+expect p247 3
+midi 90 3C 64
+wait 100
+expect lastnote 59
+midi 80 3C 00
+midi B0 7B 00
+wait 100
+# FILTER: a wrong note plays nothing
+midi BE 15 41
+midi BE 15 41
+wait 200
+expect p247 4
+midi 90 3C 64
+wait 100
+expect voices 0
+midi 80 3C 00
+midi B0 7B 00
+wait 100
+midi 90 3E 64
+wait 100
+expect lastnote 62
+midi 80 3E 00
+midi B0 7B 00
+wait 100
+# EASY: white keys from middle C play the scale from its root; black keys nothing
+midi BE 15 41
+midi BE 15 41
+wait 200
+expect p247 5
+midi 90 3C 64
+wait 100
+expect lastnote 62
+midi 80 3C 00
+midi B0 7B 00
+wait 100
+midi 90 3E 64
+wait 100
+expect lastnote 64
+midi 80 3E 00
+midi B0 7B 00
+wait 100
+midi 90 3B 64
+wait 100
+expect lastnote 61
+midi 80 3B 00
+midi B0 7B 00
+wait 100
+midi 90 3D 64
+wait 100
+expect voices 0
+midi 80 3D 00
+midi B0 7B 00
+wait 100
+# ALL KEYS
+midi BE 15 41
+midi BE 15 41
+wait 200
+expect p247 6
+midi 90 3C 64
+wait 100
+expect lastnote 62
+midi 80 3C 00
+midi B0 7B 00
+wait 100
+midi 90 3D 64
+wait 100
+expect lastnote 64
+midi 80 3D 00
+midi B0 7B 00
+wait 100
+# MIN PENTA: D F G A C
+midi BE 17 41
+wait 40
+midi BE 17 41
+wait 40
+midi BE 17 41
+wait 40
+midi BE 17 41
+wait 40
+midi BE 17 41
+wait 40
+midi BE 17 41
+wait 40
+midi BE 17 41
+wait 40
+midi BE 17 41
+wait 40
+midi BE 17 41
+wait 40
+midi BE 17 41
+wait 40
+wait 200
+expect p249 10
+midi 90 3C 64
+wait 100
+expect lastnote 62
+midi 80 3C 00
+midi B0 7B 00
+wait 100
+midi 90 3D 64
+wait 100
+expect lastnote 65
+midi 80 3D 00
+midi B0 7B 00
+wait 100
+midi 90 41 64
+wait 100
+expect lastnote 74
+midi 80 41 00
+midi B0 7B 00
+wait 100
+wait 1200
+shot scale_page.png
+# the FM-1's own key 7 (C4 at octave 0) through the scale too
+# a held note lets go though the mode changed
+midi 90 3C 64
+wait 100
+expect lastnote 62
+midi BE 15 3F
+midi BE 15 3F
+midi BE 15 3F
+midi BE 15 3F
+midi BE 15 3F
+midi BE 15 3F
+midi BE 15 3F
+midi BE 15 3F
+midi BE 15 3F
+midi BE 15 3F
+midi BE 15 3F
+midi BE 15 3F
+wait 200
+expect p247 0
+midi 80 3C 00
+wait 100
+expect held 0
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+wait 200
+# a preset change keeps the scale
+midi BE 34 41
+midi BE 34 41
+wait 300
+expect preset 129
+expect p247 6
+expect p249 10
