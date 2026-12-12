@@ -390,3 +390,9 @@ arp on and off. The arp's steps follow the clock's tempo, not its exact tick pos
   last sent to that pad is taken as an echo. And its custom-mode pads arrive on the Launchkey's keys channel: CCs
   36-51 and the encoder CCs (21-28, 52-59) on KEYS CH (when set) are the controller's too (never notes), and bring
   this unit back to the Launchkey's screen like CTRL CH does. Test pad_echo.txt.
+- 0.19.6 (found in KEE, 0.3.1): the note limit never held. At the limit, voice_start looked for the oldest voice
+  among all of them, voices at rest included (at rest a voice keeps its released flag and age), so it took a free
+  voice and the notes went past the processor's limit: likely why 0.15.3 showed LIMIT 3/4 with the meter still red.
+  Now only sounding voices give way, a released one first (checked on the host with the cap forced to 2: 4 notes
+  held gave 4 voices before, 2 now). A voice shed by the overload guard fades out over 3 ms (FADE_SUB sub-blocks)
+  instead of dropping 12 dB at once. Host renders unchanged (the host has no limit).

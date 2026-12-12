@@ -636,7 +636,10 @@ typedef struct {
     float press;                         /* its own key's pressure (poly aftertouch), 0..1 */
     uint8_t ch;                          /* MPE: its member channel (0: none, the whole sound's controls) */
     uint8_t sus, released;
+    uint8_t fade;                        /* (0.19.6) shed: sub-blocks left of a 3 ms fade to silence (fade_a its gain then) */
+    float fade_a;
 } voice_t;
+#define FADE_SUB 8
 
 static voice_t vc[NVOICE];
 static uint32_t age_clock;
@@ -681,16 +684,24 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
             for (i = 0; i < n; i++)
                 if (vc[i].env[0].stage == ENV_IDLE)
                     goto found;
-        for (i = 0; i < n; i++)          /* (a released voice before a held one) */
-            if (vc[i].released && vc[i].age < oldest) {
+        /* (0.19.6) the oldest SOUNDING voice gives way, a released one first. Before, a voice at rest could be taken
+         * here (at rest it keeps its last released flag and age), so the note limit never held (KEE 0.3.1's find) */
+        for (i = 0; i < n; i++)
+            if (vc[i].env[0].stage != ENV_IDLE && vc[i].released && vc[i].age < oldest) {
                 oldest = vc[i].age;
                 best = i;
             }
         if (oldest == 0xFFFFFFFFu)
             for (i = 0; i < n; i++)
-                if (vc[i].age < oldest) {
+                if (vc[i].env[0].stage != ENV_IDLE && vc[i].age < oldest) {
                     oldest = vc[i].age;
                     best = i;
+                }
+        if (oldest == 0xFFFFFFFFu)       /* (none sounding: any at rest) */
+            for (i = 0; i < n; i++)
+                if (vc[i].env[0].stage == ENV_IDLE) {
+                    best = i;
+                    break;
                 }
         i = best;
     found:
@@ -699,6 +710,7 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
     {
         voice_t *v = &vc[best];
         int fresh = v->env[0].stage == ENV_IDLE, e;
+        v->fade = 0;
         v->note = note;
         v->age = ++age_clock;
         v->gate_left = gate;
@@ -945,13 +957,13 @@ void eng_overload(void)                  /* the oldest voice let go at once (a q
     int i, best = -1;
     uint32_t oldest = 0xFFFFFFFFu;
     for (i = 0; i < NVOICE; i++)
-        if (vc[i].env[0].stage != ENV_IDLE && vc[i].age < oldest) {
+        if (vc[i].env[0].stage != ENV_IDLE && !vc[i].fade && vc[i].age < oldest) {
             oldest = vc[i].age;
             best = i;
         }
-    if (best >= 0) {
-        vc[best].env[0].stage = ENV_REL;
-        vc[best].env[0].lvl *= 0.25f;
+    if (best >= 0) {                     /* (0.19.6) faded out over 3 ms (it was cut 12 dB at once: a click) */
+        vc[best].fade = FADE_SUB;
+        vc[best].fade_a = vc[best].amp_prev;
         vc[best].released = 1;
         vc[best].note = -1;
         weft_view.shed++;
@@ -1550,6 +1562,7 @@ void eng_panic(void)
     int i, e;
     for (i = 0; i < NVOICE; i++) {
         vc[i].note = -1;
+        vc[i].fade = 0;
         for (e = 0; e < NENV; e++) {
             vc[i].env[e].stage = ENV_IDLE;
             vc[i].env[e].lvl = 0.0f;
@@ -1737,6 +1750,8 @@ static void voice_sub(int v, const eb_t *g, int32_t *lr, uint32_t j, uint32_t m,
         g2 = g_of(20.0f * fm_exp2f(oct));
         a0 = x->amp_prev;
         a1 = x->env[0].lvl * (1.0f - amp_vel * (1.0f - x->vel)) * amp_lvl * fm_clampf(1.0f + md[D_LEVEL], 0.0f, 2.0f);
+        if (x->fade)                     /* (0.19.6) shed: to silence in FADE_SUB sub-blocks */
+            a1 = x->fade_a * (float)(x->fade - 1) * (1.0f / (float)FADE_SUB);
         da = (a1 - a0) * inv_m;
         x->amp_prev = a1;
         pan = fm_clampf(x->pan + spread_pan + md[D_PAN], -1.0f, 1.0f);
@@ -1791,6 +1806,12 @@ static void voice_sub(int v, const eb_t *g, int32_t *lr, uint32_t j, uint32_t m,
             if (t2 >= ENG_SAW && t2 < ENG_U1) vb.mc[1] = mc[1];
             (eng_code_ram ? PLAT_FAR(voice_block_r) : voice_block_f)(&vb, x, lr, j, m);
         }
+    }
+    if (x->fade && --x->fade == 0) {     /* (faded: at rest) */
+        int e;
+        for (e = 0; e < NENV; e++)
+            x->env[e].stage = ENV_IDLE;
+        x->amp_prev = 0.0f;
     }
     if (x->env[0].stage == ENV_IDLE) {
         x->note = -1;
