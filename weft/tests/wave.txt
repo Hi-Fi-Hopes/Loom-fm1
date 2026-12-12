@@ -1,0 +1,68 @@
+# 0.16: the wave editor (OSC 3 pad: WAVE 1-8, WAVE 9-16, WAVE TOOLS), user waves on oscillator 1, kept over a reboot
+wait 7600
+midi BE 26 7F
+midi BE 26 00
+wait 200
+expect page 4
+midi BE 26 7F
+midi BE 26 00
+wait 200
+expect page 35
+expect uw1a01 127
+expect uw1a02 63
+# H2 up three, H1 down two
+midi BE 16 41
+wait 60
+midi BE 16 41
+wait 60
+midi BE 16 41
+wait 60
+midi BE 15 3F
+wait 60
+midi BE 15 3F
+wait 200
+expect uw1a02 66
+expect uw1a01 125
+shot wave_h.png
+midi BE 26 7F
+midi BE 26 00
+wait 200
+expect page 36
+midi BE 26 7F
+midi BE 26 00
+wait 200
+expect page 37
+# SHAPE: SQUARE
+midi BE 1A 41
+wait 200
+expect uw1a02 0
+expect uw1a03 42
+# FRAME B, copy TINE (FROM) at 64 in
+midi BE 16 41
+wait 100
+midi BE 19 41
+wait 200
+expect uw1b01 127
+# PLAY ON oscillator 1
+midi BE 1C 41
+wait 200
+expect p0 28
+shot wave_tools.png
+wav wave.wav
+midi 90 30 64
+midi 90 37 64
+midi 90 3C 64
+wait 1500
+midi 80 30 00
+midi 80 37 00
+midi 80 3C 00
+wait 1500
+wavstop
+expect uw1a03 42
+# saved by itself after two seconds; kept over a reboot
+wait 2500
+reboot
+wait 7600
+expect uw1a02 0
+expect uw1a03 42
+expect uw1b01 127

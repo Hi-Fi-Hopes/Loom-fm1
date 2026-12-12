@@ -1,0 +1,204 @@
+# Chapmania 0.8: the LADDER filter, swept from closed to open at high resonance (ladder.wav)
+wait 100
+midi 9E 29 7F
+midi 8E 29 00
+wait 30
+expect page 8
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+wait 50
+expect f1type 5
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+wait 50
+expect cutoff <40
+wav ladder.wav
+midi 90 30 64
+midi 90 37 64
+wait 600
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+wait 600
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+wait 600
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+wait 600
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+wait 600
+expect cutoff >60
+expect voices 2
+expect peak_db_max 0.5
+shot ladder.png
+midi 80 30 00
+midi 80 37 00
+wait 300
+wavstop

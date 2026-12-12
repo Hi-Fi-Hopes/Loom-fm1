@@ -1,0 +1,38 @@
+# Chapmania 0.19.2: KEYS CH 1 and MPE on: channel 2 still plays (an MPE member); MPE off on the MIDI page: it does not
+wait 7600
+midi BE 31 7F
+midi BE 31 00
+wait 60
+midi BE 31 7F
+midi BE 31 00
+wait 60
+midi BE 31 7F
+midi BE 31 00
+wait 60
+midi BE 31 7F
+midi BE 31 00
+wait 60
+midi BE 15 41
+wait 60
+midi BE 15 41
+wait 60
+expect p245 1
+midi BE 17 41
+wait 60
+midi BE 17 41
+wait 60
+expect p201 1
+midi 91 3C 64
+wait 100
+expect voices 1
+midi 81 3C 00
+wait 3000
+midi BE 17 3F
+wait 60
+midi BE 17 3F
+wait 60
+expect p201 0
+midi 91 3C 64
+wait 100
+expect voices 0
+shot midi_page.png

@@ -1,0 +1,560 @@
+# Chapmania 0.11: SUPERSAW, PHASE, CHIP on oscillator 1 (saw.wav, pd.wav, chip.wav), oscillator 2 silent
+wait 7600
+midi 9E 28 7F
+midi 8E 28 00
+wait 30
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+midi BE 16 3F
+wait 30
+midi 9E 24 7F
+midi 8E 24 00
+wait 30
+expect page 0
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+wait 50
+expect p0 19
+midi 9E 24 7F
+midi 8E 24 00
+wait 30
+expect page 1
+wav saw.wav
+midi 90 3C 64
+wait 800
+midi 80 3C 00
+wait 300
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+wait 20
+midi 90 3C 64
+wait 800
+midi 80 3C 00
+wait 300
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+wait 20
+midi 90 3C 64
+wait 800
+midi 80 3C 00
+wait 300
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+wait 20
+midi 90 3C 64
+wait 800
+midi 80 3C 00
+wait 300
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+midi BE 16 41
+wait 20
+wavstop
+shot saw_page.png
+midi 9E 24 7F
+midi 8E 24 00
+wait 30
+midi BE 15 41
+wait 50
+expect p0 20
+midi 9E 24 7F
+midi 8E 24 00
+wait 30
+wav pd.wav
+midi 90 3C 64
+wait 600
+midi 80 3C 00
+wait 300
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+wait 20
+midi 90 3C 64
+wait 600
+midi 80 3C 00
+wait 300
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+wait 20
+midi 90 3C 64
+wait 600
+midi 80 3C 00
+wait 300
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+wait 20
+midi 90 3C 64
+wait 600
+midi 80 3C 00
+wait 300
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+wait 20
+midi 90 3C 64
+wait 600
+midi 80 3C 00
+wait 300
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+midi BE 17 41
+wait 20
+wavstop
+shot pd_page.png
+midi 9E 24 7F
+midi 8E 24 00
+wait 30
+midi BE 15 41
+wait 50
+expect p0 21
+midi 9E 24 7F
+midi 8E 24 00
+wait 30
+wav chip.wav
+midi 90 3C 64
+wait 600
+midi 80 3C 00
+wait 300
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+wait 20
+midi 90 3C 64
+wait 600
+midi 80 3C 00
+wait 300
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+wait 20
+midi 90 3C 64
+wait 600
+midi 80 3C 00
+wait 300
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+wait 20
+midi 90 3C 64
+wait 600
+midi 80 3C 00
+wait 300
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+midi BE 18 41
+wait 20
+expect peak_db_max 0.5
+wavstop
+shot chip_page.png

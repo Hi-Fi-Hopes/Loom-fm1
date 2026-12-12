@@ -1,0 +1,80 @@
+# 0.14: KEYS CH (OMNI or 1-16) and CONTROL CH, kept across presets, for two FM-1s on one USB host
+wait 7600
+# OMNI (the default): a note on channel 3 plays
+expect p245 0
+expect p246 15
+midi 92 3C 64
+wait 200
+expect voices 1
+midi 82 3C 00
+midi B0 7B 00
+wait 300
+# the MIDI page: VOICE pad four times
+midi 9E 31 7F
+midi 8E 31 00
+wait 50
+midi 9E 31 7F
+midi 8E 31 00
+wait 50
+midi 9E 31 7F
+midi 8E 31 00
+wait 50
+midi 9E 31 7F
+midi 8E 31 00
+wait 300
+expect page 33
+shot midi_page.png
+# KEYS CH 2 (a list: two controller steps a step)
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+midi BE 15 41
+wait 200
+expect p245 2
+# channel 1 is now another unit's: nothing plays; channel 2 plays
+midi 90 3C 64
+wait 200
+expect voices 0
+midi 91 40 64
+wait 200
+expect voices 1
+midi 81 40 00
+# a program change on channel 1 is ignored
+midi C0 05
+wait 300
+expect preset 128
+# CONTROL CH 16: channel 15's encoders no longer reach it; channel 16's do
+midi BE 16 41
+midi BE 16 41
+wait 200
+expect p246 16
+midi BE 16 3F
+midi BE 16 3F
+wait 200
+expect p246 16
+midi BF 16 3F
+midi BF 16 3F
+wait 200
+expect p246 15
+midi BE 16 41
+midi BE 16 41
+wait 200
+expect p246 16
+# a preset change keeps both
+midi BF 34 41
+midi BF 34 41
+wait 300
+expect preset 129
+expect p245 2
+expect p246 16
+shot midi_kept.png
+# kept over a reboot once SAVE is tapped (0.15.1: the record keeps its count)
+press SAVE
+wait 100
+release SAVE
+wait 500
+reboot
+wait 7600
+expect p245 2
+expect p246 16
+expect p247 0
