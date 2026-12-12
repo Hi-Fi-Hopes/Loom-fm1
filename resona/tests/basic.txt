@@ -1,0 +1,114 @@
+# kristaemileelizabeth in the host simulator, from the repository's root:
+#   python3 fm1-base/tools/build.py resona --host && resona/build/host/kristaemileelizabeth_host resona/tests/basic.txt resona/build/host
+wait 500
+shot intro.png
+wait 7600
+shot boot.png
+expect page 0
+# a key strikes the first preset (WOOD BAR)
+wav keys.wav
+key 7 down 100
+wait 300
+expect voices 1
+expect sounding 1
+key 7 up
+wait 1500
+wavstop
+# the keys' channel is 2 (FM1-B in the two-FM1 rig): channel 1 is not heard, channel 2 is
+midi 90 3C 64
+wait 100
+expect voices 0
+midi 91 3C 64
+wait 100
+expect voices 1
+midi 81 3C 00
+wait 1500
+# the controller's pads are on channel 16: OBJ B (pad 3, CC 38) shows OBJECT B (page 4: EXCITER and DRUMS before); channel 15 (Chapmania's) does not
+midi BE 26 7F
+wait 20
+midi BE 26 00
+wait 50
+expect page 0
+midi BF 26 7F
+wait 20
+midi BF 26 00
+wait 50
+expect page 4
+shot objb.png
+# the shown module's pad is white
+wait 200
+expect padcol 3
+# our own pad colour coming back (the exact value sent: EXCITER's pad has its dim colour) is not a press
+midi BF 24 3B
+wait 50
+midi BF 24 00
+wait 50
+expect page 4
+# a soft press (a velocity-sensitive pad sends any value) still is: OBJ A, then OBJ B again
+midi 9F 25 28
+wait 20
+midi 8F 25 00
+wait 50
+expect page 2
+midi 9F 26 50
+wait 20
+midi 8F 26 00
+wait 50
+expect page 4
+# pads that follow the Launchkey's keys channel (2): their CCs still work as pads (OBJ A, then OBJ B)
+midi B1 25 7F
+wait 20
+midi B1 25 00
+wait 50
+expect page 2
+midi B1 26 7F
+wait 20
+midi B1 26 00
+wait 50
+expect page 4
+# the Launchkey in the other unit's mode (channel 15): this one goes quiet on it, back at the first touch on 16
+expect away 0
+midi BE 24 2D
+wait 50
+expect away 0
+midi BE 15 41
+wait 50
+expect away 1
+midi BF 15 41
+wait 50
+expect away 0
+# every bank's first sound, a chord: heard, healthy level
+midi C1 10
+wait 200
+key 0 down 100
+key 4 down 100
+key 7 down 100
+wait 800
+expect voices 3
+expect sounding 1
+key 0 up
+key 4 up
+key 7 up
+wait 1500
+midi C1 20
+wait 200
+key 0 down 100
+key 4 down 100
+key 7 down 100
+wait 800
+expect sounding 1
+key 0 up
+key 4 up
+key 7 up
+wait 1500
+midi C1 30
+wait 200
+key 0 down 100
+key 4 down 100
+key 7 down 100
+wait 1500
+expect sounding 1
+key 0 up
+key 4 up
+key 7 up
+wait 2000

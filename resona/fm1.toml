@@ -1,0 +1,23 @@
+# kristaemileelizabeth (working name Resona; the folder keeps resona/): a physical-modelling synth for the FM-1.
+# Build settings (fm1-base tools/build.py), from the repository's root:
+#   python3 fm1-base/tools/build.py resona            the FM-1 package: resona/build/kristaemileelizabeth.fwsc
+#   python3 fm1-base/tools/build.py resona --host     the simulator: resona/build/host/kristaemileelizabeth_host
+#   python3 fm1-base/tools/build.py resona --web      the browser emulator: resona/build/emu
+name = "KRISTAEMILEELIZABETH"
+id_prefix = "FM-1_49"          # package identity [guess: a prefix no other firmware uses; Loom is FM-1_47, Chapmania FM-1_48]
+usb_manufacturer = "kristaemileelizabeth"
+usb_product = "KRISTAEMILEELIZABETH FM-1"
+o2 = ["engine.c"]              # the engine at -O2
+emu = ["midi"]                 # the browser emulator: Web MIDI in and out, so a Launchkey can drive it
+font_full = ["M", "L"]         # lower case in the big faces too (the garden look: every word on the screen lower case)
+words = "words.tsv"
+tagline = "a physical-modelling synth"
+repo = "https://github.com/Hi-Fi-Hopes/loom-fm1"
+licence = "MPL-2.0"
+credits = "Built on fm1-base by Charles Vestal and felucca-bsp by Leo Kuroshita. Voice handling, effects, arpeggiator and module pages from Chapmania."
+author = "Dan"
+description = "A polyphonic physical-modelling synth: a mallet, bow or dust excites a modal object (bars, bells, bowls, plates, drums, tines, reeds, strings) and a string or tube waveguide, joined side by side or one into the other, with sympathetic strings, a filter, envelopes, LFOs, a mod matrix, an arpeggiator and effects. Laid out as module pages for a controller's pads and encoders."
+tags = ["synth", "ambient", "midi", "experimental"]
+cpu2 = true                    # the second core renders about half the voices
+cpu2_fallback = true           # a second core that fails is given up (one core until power-off), no restart
+cpu2_stack = 6144              # its jobs' stack: voice_block holds six 16-sample buffers
