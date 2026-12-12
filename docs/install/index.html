@@ -96,6 +96,7 @@ function take(raw, label) {
   chosen = null;
   try {
     const product = productOf(raw);
+    if (!/^[A-Za-z0-9-]+_[0-9A-Za-z]+$/.test(product)) throw new Error("That file is not an FM1 firmware package (.fwsc), or it is damaged.");
     if (product === "FM-1_099") throw new Error("That is the m-bootloader package. Install m-bootloader with M-Flasher on the computer.");
     if (IS_STOCK(product)) throw new Error("That is M-VAVE's stock firmware. Go back to stock with M-Flasher (Restore a backup) on the computer.");
     if (!familyOf(product)) throw new Error(`That package (${product}) is not a loom-fm1 firmware. This page only installs Chapmania, KEE and Loom.`);
@@ -181,6 +182,7 @@ $("go").addEventListener("click", async () => {
   catch (e) { bad("MIDI with SysEx was not allowed. Allow MIDI for this site (the lock icon in the address bar, then Permissions) and press Install again."); return; }
   const { image, product, label } = chosen;
   writing = true; refresh(); $("portpick").hidden = true; $("bar").value = 0;
+  say("Looking for the FM1...");
   await keepAwake(true);
   log(`install ${label} (${product})`);
   const step = (k, a, b, pct) => {
