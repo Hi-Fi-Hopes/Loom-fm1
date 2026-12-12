@@ -304,7 +304,15 @@ typedef struct {
     uint8_t kd, choked, n_left;
     int32_t n_next;
     float t_ph, t_df, t_a, n_a, n_hl, n_z;
+    /* (0.3.1) a voice taken for a new note (or shed) fades out over FADE_SUB sub-blocks (3 ms) before the new note
+     * starts on it from rest: a ringing body retuned at once clicked. fade: sub-blocks left, fade_a its gain then;
+     * the note waiting (p_pend), and whether it was let go while it waited (p_off) */
+    uint8_t fade, p_pend, p_off, p_leg, p_ch;
+    int p_note;
+    int32_t p_gate;
+    float p_vel, fade_a;
 } voice_t;
+#define FADE_SUB 8
 
 static voice_t vc[NVOICE];
 static uint32_t age_clock;
@@ -342,7 +350,7 @@ uint32_t eng_note_keys(int base, uint32_t *gated)
  * voice sounding it gives the fixed part (the effects), with some the share of a voice; a new note may take a free
  * voice only while the fixed part and one voice more stay under LD_BUDGET of the time a block has, else it takes the
  * place of the oldest note (a released one first). The host renders with every voice (its tests are the same each run). */
-#define LD_BUDGET 0.78f                  /* (of the PEAK load; the estimates below follow the peaks) */
+#define LD_BUDGET 0.72f                  /* (of the PEAK load; the estimates below follow the peaks) */
 uint32_t eng_t0;                         /* when the audio interrupt began (app_render): the MIDI read counted too */
 static float ld_idle = 0.25f, ld_voice = 0.10f;
 static int ld_cap = NVOICE;
@@ -454,14 +462,12 @@ const char *eng_kit_drum(int kit, int k)
     return KIT[kit - 1][(uint32_t)k % 12u].name;
 }
 
+static void voice_init(int best, int note, float vel, int32_t gate, int legato, uint8_t ch);
+
 static void voice_start(int note, float vel, int32_t gate, int legato)
 {
     int i, best = 0, mode = weft_p[P_V_MODE], n = mode == VM_POLY ? nvoice_live : 1;
     uint32_t oldest = 0xFFFFFFFFu;
-    float glide_from = -1.0f;
-    for (i = 0; i < NVOICE; i++)         /* the newest voice sounding: where a glide starts */
-        if (vc[i].env[0].stage != ENV_IDLE && vc[i].age == age_clock && age_clock)
-            glide_from = vc[i].pitch;
     if (mode != VM_POLY) {
         best = 0;
     } else {
@@ -470,26 +476,73 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
             if (vc[i].note == note && vc[i].ch == start_ch)
                 goto found;
         for (i = 0; i < n; i++)
-            sounding += vc[i].env[0].stage != ENV_IDLE;
+            sounding += vc[i].env[0].stage != ENV_IDLE || vc[i].p_pend;
         if (sounding < ld_cap)           /* (the processor's limit: at it, the oldest gives way) */
             for (i = 0; i < n; i++)
-                if (vc[i].env[0].stage == ENV_IDLE)
+                if (vc[i].env[0].stage == ENV_IDLE && !vc[i].p_pend)
                     goto found;
-        for (i = 0; i < n; i++)          /* (a released voice before a held one) */
-            if (vc[i].released && vc[i].age < oldest) {
+        /* (0.3.1) the oldest SOUNDING voice gives way, a released one first. Before, a voice at rest could be taken
+         * here (at rest, a voice keeps its last released flag and age), so the limit never held */
+        for (i = 0; i < n; i++)
+            if (vc[i].env[0].stage != ENV_IDLE && (vc[i].released || vc[i].p_pend) && vc[i].age < oldest) {
                 oldest = vc[i].age;
                 best = i;
             }
         if (oldest == 0xFFFFFFFFu)
             for (i = 0; i < n; i++)
-                if (vc[i].age < oldest) {
+                if (vc[i].env[0].stage != ENV_IDLE && vc[i].age < oldest) {
                     oldest = vc[i].age;
                     best = i;
                 }
+        if (oldest == 0xFFFFFFFFu)       /* (none sounding: any at rest) */
+            for (i = 0; i < n; i++)
+                if (vc[i].env[0].stage == ENV_IDLE && !vc[i].p_pend) {
+                    best = i;
+                    break;
+                }
+        {                                /* (0.3.1) a voice still heard fades out first; the note waits 3 ms for it */
+            voice_t *v = &vc[best];
+            if (v->env[0].stage != ENV_IDLE && (v->p_pend || v->amp_prev > 1e-4f)) {
+                if (!v->p_pend) {
+                    v->fade = FADE_SUB;
+                    v->fade_a = v->amp_prev;
+                }
+                v->p_pend = 1;
+                v->p_off = 0;
+                v->p_note = note;
+                v->p_vel = vel;
+                v->p_gate = gate;
+                v->p_leg = (uint8_t)legato;
+                v->p_ch = start_ch;
+                v->note = note;          /* (its note off finds it) */
+                v->ch = start_ch;
+                v->released = 0;
+                v->age = ++age_clock;    /* (not taken again at once) */
+                return;
+            }
+        }
         i = best;
     found:
         best = i;
+        if (vc[best].p_pend) {           /* (the same note again while it waits: it starts as it was going to) */
+            vc[best].p_off = 0;
+            vc[best].p_vel = vel;
+            return;
+        }
     }
+    voice_init(best, note, vel, gate, legato, start_ch);
+}
+
+/* a note started on voice best (fresh from rest, or a ringing one struck again) */
+static void voice_init(int best, int note, float vel, int32_t gate, int legato, uint8_t ch)
+{
+    int i, mode = weft_p[P_V_MODE];
+    float glide_from = -1.0f;
+    for (i = 0; i < NVOICE; i++)         /* the newest voice sounding: where a glide starts */
+        if (i != best && vc[i].env[0].stage != ENV_IDLE && vc[i].age == age_clock && age_clock)
+            glide_from = vc[i].pitch;
+    if (vc[best].age == age_clock && age_clock && vc[best].env[0].stage != ENV_IDLE)
+        glide_from = vc[best].pitch;
     {
         voice_t *v = &vc[best];
         int fresh = v->env[0].stage == ENV_IDLE, e;
@@ -515,7 +568,8 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
             sy_root = (float)(36 + note % 12);
         v->rnd = noise();
         v->press = 0.0f;
-        v->ch = start_ch;
+        v->ch = ch;
+        v->fade = v->p_pend = v->p_off = 0;
         v->pitch_target = (float)note;
         if (weft_p[P_V_GLIDE] > 0 && glide_from >= 0.0f && (mode != VM_LEGATO || !fresh))
             v->pitch = glide_from;
@@ -556,6 +610,11 @@ static void voice_start(int note, float vel, int32_t gate, int legato)
 static void voice_release(voice_t *v)
 {
     int e;
+    if (v->p_pend) {                     /* (0.3.1) let go while it waits: it starts, and is let go at once */
+        v->p_off = 1;
+        v->released = 1;
+        return;
+    }
     for (e = 0; e < NENV; e++)
         if (v->env[e].stage != ENV_IDLE)
             v->env[e].stage = ENV_REL;
@@ -732,13 +791,14 @@ void eng_overload(void)                  /* the oldest voice let go at once (a q
     int i, best = -1;
     uint32_t oldest = 0xFFFFFFFFu;
     for (i = 0; i < NVOICE; i++)
-        if (vc[i].env[0].stage != ENV_IDLE && vc[i].age < oldest) {
+        if (vc[i].env[0].stage != ENV_IDLE && !vc[i].fade && vc[i].age < oldest) {
             oldest = vc[i].age;
             best = i;
         }
-    if (best >= 0) {
-        vc[best].env[0].stage = ENV_REL;
-        vc[best].env[0].lvl *= 0.25f;
+    if (best >= 0) {                     /* (0.3.1) faded out over 3 ms (it was cut 12 dB at once: a click) */
+        vc[best].fade = FADE_SUB;
+        vc[best].fade_a = vc[best].amp_prev;
+        vc[best].p_pend = 0;
         vc[best].released = 1;
         vc[best].note = -1;
         weft_view.shed++;
@@ -1384,7 +1444,9 @@ static __attribute__((noinline)) void modes_coefs(voice_t *x, float hz, const ac
         x->k_hz = hz;
         re_g = 1;                        /* (the decay is in the coefficients: worked out again below) */
     }
-    if (re_g || a->pos != x->k_pos || a->bri != x->k_bri) {
+    if (re_g || fm_fabsf(a->pos - x->k_pos) > 0.002f || fm_fabsf(a->bri - x->k_bri) > 0.002f) {
+        /* (0.3.1: a step under 0.002 left as it was; a modulated POSITION or BRIGHT worked every mode out again
+         * each sub-block) */
         float sum = 0.0f, tilt = (1.0f - a->bri) * 3.0f, norm;
         for (k = 0; k < nm; k++) {
             int j = a->beat > 0.0f ? k >> 1 : k;
@@ -1677,6 +1739,8 @@ static void voice_sub(int v, const eb_t *g, int32_t *lr, uint32_t j, uint32_t m,
         x->fa[0] = x->fa[1] = x->fb[0] = x->fb[1] = (svf_t){0.0f, 0.0f};
     vb.a0 = x->amp_prev;
     a1 = x->env[0].lvl * g->amp_lvl * fm_clampf(1.0f + md[D_LEVEL], 0.0f, 2.0f);
+    if (x->fade)                         /* (0.3.1) fading out for a new note (or shed): to silence in FADE_SUB */
+        a1 = x->fade_a * (float)(x->fade - 1) * (1.0f / (float)FADE_SUB);
     vb.da = (a1 - vb.a0) * inv_m;
     x->amp_prev = a1;
     vb.pan = fm_clampf(x->pan + g->spread_pan + md[D_PAN], -1.0f, 1.0f);
@@ -1688,6 +1752,15 @@ static void voice_sub(int v, const eb_t *g, int32_t *lr, uint32_t j, uint32_t m,
     (eng_code_ram ? PLAT_FAR(voice_block_r) : voice_block_f)(&vb, x, lr, j, m);
     /* a voice whose sound has died away (struck, no bow, no dust) is free, held or not */
     x->life += m;
+    if (x->fade && --x->fade == 0) {     /* (faded: at rest; a note waiting starts on it next sub-block) */
+        for (e = 0; e < NENV; e++)
+            x->env[e].stage = ENV_IDLE;
+        x->amp_prev = 0.0f;
+        if (x->p_pend)
+            return;
+    }
+    if (x->p_pend)
+        return;
     if (x->life > 4410u && x->x_t >= x->x_len && vb.bow * vb.bow < 1e-9f && vb.dust_p <= 0.0f && x->pk < 2e-5f
         && x->env[0].stage != ENV_DLY && x->env[0].stage != ENV_ATK) {
         for (e = 0; e < NENV; e++)
@@ -1769,6 +1842,7 @@ void eng_panic(void)
     int i, e;
     for (i = 0; i < NVOICE; i++) {
         vc[i].note = -1;
+        vc[i].fade = vc[i].p_pend = 0;
         for (e = 0; e < NENV; e++) {
             vc[i].env[e].stage = ENV_IDLE;
             vc[i].env[e].lvl = 0.0f;
@@ -1900,6 +1974,21 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
                 newest_age = vc[v].age;
                 newest = v;
             }
+        for (v = 0; v < NVOICE; v++) {   /* (0.3.1) a note waiting for its voice to fade: started, from rest */
+            voice_t *x = &vc[v];
+            if (x->p_pend && (!x->fade || x->env[0].stage == ENV_IDLE)) {
+                int off = x->p_off;
+                for (e = 0; e < NENV; e++)
+                    x->env[e].stage = ENV_IDLE;
+                x->amp_prev = 0.0f;
+                x->fade = x->p_pend = x->p_off = 0;
+                voice_init(v, x->p_note, x->p_vel, x->p_gate, x->p_leg, x->p_ch);
+                if (off) {
+                    voice_release(x);
+                    x->note = -1;
+                }
+            }
+        }
         voices_two_cores(&g, lr, j, m, inv_m, newest);
         if (newest >= 0)
             for (e = 0; e < NENV; e++)
