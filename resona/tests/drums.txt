@@ -1,0 +1,74 @@
+# the drum kits (0.3), from the repository's root:
+#   resona/build/host/kristaemileelizabeth_host resona/tests/drums.txt resona/build/host
+wait 8000
+# STUDIO KIT (preset 65): a beat, kick snare and hats, at a healthy level
+midi C1 40 00
+wait 300
+expect kit 1
+expect pkreset 0
+wav drums_studio.wav
+key 7 down 110
+key 13 down 90
+wait 60
+key 7 up
+key 13 up
+wait 200
+key 13 down 80
+wait 60
+key 13 up
+wait 200
+key 9 down 110
+key 13 down 90
+wait 60
+key 9 up
+key 13 up
+wait 200
+key 15 down 100
+wait 60
+key 15 up
+wait 300
+expect sounding 1
+# a closed hat chokes the open one: quiet soon after
+key 13 down 100
+wait 40
+key 13 up
+wait 300
+expect voices 0
+wait 800
+wavstop
+# a key's place in its octave picks the drum: C (key 7) and C an octave up (key 19) are both the kick
+expect pkreset 0
+key 19 down 110
+wait 60
+key 19 up
+wait 300
+expect sounding 1
+# LOFI and HAND kits sound too; KIT OFF plays notes again
+midi C1 42 00
+wait 300
+expect kit 2
+expect pkreset 0
+key 9 down 110
+wait 300
+key 9 up
+expect sounding 1
+midi C1 44 00
+wait 300
+expect kit 3
+expect pkreset 0
+wav drums_hand.wav
+key 7 down 100
+wait 200
+key 7 up
+key 10 down 100
+wait 200
+key 10 up
+key 14 down 100
+wait 400
+key 14 up
+expect sounding 1
+wait 1000
+wavstop
+midi C1 00 00
+wait 300
+expect kit 0
