@@ -25,7 +25,7 @@
  * 52..59), the other channels the keys, program change 0..63 the factory presets. */
 #include "fastmath.h"
 #include "resona.h"
-#define WEFT_VERSION "0.3.1"
+#define WEFT_VERSION "0.4"
 
 /* ------------------------------------------------------------ the sound's parameters --- */
 enum { K_NUM, K_SIGNED, K_TABLE, K_MUT, K_MSRC, K_O3, K_F1, K_F2, K_ROUTE, K_DEST, K_LSHAPE, K_ONOFF, K_KEY, K_VMODE,
@@ -917,7 +917,10 @@ static volatile uint32_t mi_ctl_at;      /* (0.14) when this unit's controller l
 static volatile uint8_t mi_ctl_fresh;
 static volatile uint8_t mi_away;         /* the controller's encoders or pads heard on another unit's channel: the
                                           * Launchkey is in the other FM-1's mode, so this one stops drawing on it */
-#define MI_PAD_NOTE 36u
+#define MI_PAD_NOTE 102u                /* (0.4) our pads: CC 102..117, so they differ from FM1-A's (Chapmania's) on the
+                                          * one channel the Launchkey's pads can share. Colours go back on the same numbers */
+#define MI_OLD_PAD 36u                   /* the pads before 0.4: CC or notes 36..51, still ours on CONTROL CH; on any
+                                          * other channel they are FM1-A's */
 #define MI_ENC_CC 21u
 #define MI_ENC2_CC 52u                   /* encoder bank 2: the FM-1's own knobs and a few more */
 static volatile uint32_t mi_pad_held;                  /* pads held now (bit per pad) */
@@ -932,12 +935,15 @@ static volatile int32_t mi_arp_n, mi_arp_on;           /* MIDI start / stop: the
 static int32_t mi_arp_seen;
 static volatile int32_t mi_pc_n, mi_pc;
 static int32_t mi_pc_seen;
+static volatile int32_t mi_take_n;       /* (0.4) this unit took the Launchkey back (one of its pads) */
+static int32_t mi_take_seen;
+static volatile uint32_t mi_pad_swallow; /* (0.4) pads whose press only took the Launchkey back: their release too */
 
 static uint8_t lt_sent[NPAD];           /* (the light show's: the colour last sent to each pad) */
 static void midi_ctl(uint32_t st, uint32_t d1, uint32_t d2)
 {
     uint32_t ty = st & 0xF0u;
-    /* the pads: notes 36..51, or CCs 36..51 (a custom mode's pads set to CC: 127 pressed, 0 let go) */
+    /* the pads: CCs 102..117 (0.4; before, notes or CCs 36..51 on CONTROL CH, moved up to these by midi_in) */
     if ((ty == 0x90u || ty == 0x80u || ty == 0xB0u) && d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD) {
         uint32_t k = d1 - MI_PAD_NOTE;
         if (d2 && d2 == lt_sent[k])      /* our own colour for this pad coming back through a MIDI box's routing is
@@ -1084,7 +1090,8 @@ static void midi_in(void)                /* the audio interrupt, before the engi
         mck_n = 0;
     }
     while (plat_midi_in(&pkt, &port)) {
-        uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = (pkt >> 24) & 0x7Fu, ty = st & 0xF0u;
+        uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = (pkt >> 24) & 0x7Fu, ty = st & 0xF0u, ch;
+        int mine;
         if (st == 0xF8u) {               /* clock: the arp's and the delay's tempo (any port, any unit) */
             midi_clock_tick(MCK_AT());
             continue;
@@ -1096,23 +1103,67 @@ static void midi_in(void)                /* the audio interrupt, before the engi
         }
         if (st >= 0xF0u || !(st & 0x80u))
             continue;
-        if (ty == 0xB0u && (st & 0x0Fu) != MIDI_CTL_CH && (!MIDI_KEYS_CH || (st & 0x0Fu) != MIDI_KEYS_CH - 1u)
-            && ((d1 >= MI_ENC_CC && d1 < MI_ENC_CC + 8u) || (d1 >= MI_ENC2_CC && d1 < MI_ENC2_CC + 8u)
-                || (d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD && d2 >= 100u)))
-            mi_away = 1;                 /* another unit's controls (a pad only by a press: the other unit's own pad
-                                          * colours, 59 and under, can reach this one through a MIDI box) */
+        /* (0.4) the Launchkey shared by two FM-1s, with its keys on one channel for both: whichever unit's pads were
+         * pressed last has the keys, the encoders and the Launchkey's screen and pad lights. FM1-A's pads are CCs
+         * 36..51 on any channel but our CONTROL CH (the Launchkey's pads can follow its keys' channel) */
+        ch = st & 0x0Fu;
+        mine = ch == MIDI_CTL_CH || (MIDI_KEYS_CH && ch == MIDI_KEYS_CH - 1u);
+        if (ty == 0xB0u && ch != MIDI_CTL_CH && d1 >= MI_OLD_PAD && d1 < MI_OLD_PAD + NPAD) {
+            if (d2)
+                mi_away = 1;             /* the other unit's: it has the keys now */
+            continue;
+        }
+        if ((ty == 0xB0u || ty == 0x90u || ty == 0x80u) && ch == MIDI_CTL_CH && d1 >= MI_OLD_PAD
+            && d1 < MI_OLD_PAD + NPAD)
+            d1 += MI_PAD_NOTE - MI_OLD_PAD;   /* (our pad mode from before 0.4) */
+        if (((ty == 0xB0u && (mine || !MIDI_KEYS_CH)) || ((ty == 0x90u || ty == 0x80u) && ch == MIDI_CTL_CH))
+            && d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD) {
+            uint32_t k = d1 - MI_PAD_NOTE, bit = 1u << k, now = plat_ms();
+            int press = ty != 0x80u && d2 && d2 != lt_sent[k];
+            if (press && mi_away) {      /* one of our pads while the other unit had the Launchkey: this press only
+                                          * takes it back (the keys, the encoders, the screen), the page stays */
+                mi_away = 0;
+                mi_ctl_fresh = 1;
+                mi_ctl_at = now;
+                mi_pad_swallow |= bit;
+                mi_take_n++;
+                continue;
+            }
+            if (!press && (mi_pad_swallow & bit) && !(d2 && d2 == lt_sent[k])) {
+                mi_pad_swallow &= ~bit;  /* (its release) */
+                continue;
+            }
+            if (now - mi_ctl_at > 1500u)
+                mi_ctl_fresh = 1;
+            mi_ctl_at = now;
+            mi_last = 1u << 24 | st << 16 | d1 << 8 | d2;
+            midi_ctl(st, d1, d2);
+            continue;
+        }
+        if (ty == 0xB0u && ((d1 >= MI_ENC_CC && d1 < MI_ENC_CC + 8u) || (d1 >= MI_ENC2_CC && d1 < MI_ENC2_CC + 8u))
+            && (mine || ch == 14u || ch == 15u)) {
+            /* the encoders: whichever unit has the Launchkey takes them, from its own encoder mode (channel 16 or 15)
+             * or the other's, so one encoder mode serves both units */
+            uint32_t now = plat_ms();
+            if (mi_away)
+                continue;
+            if (now - mi_ctl_at > 1500u)
+                mi_ctl_fresh = 1;
+            mi_ctl_at = now;
+            mi_last = 1u << 24 | st << 16 | d1 << 8 | d2;
+            midi_ctl(st, d1, d2);
+            continue;
+        }
         if ((st & 0x0Fu) != MIDI_CTL_CH && MIDI_KEYS_CH && (st & 0x0Fu) != MIDI_KEYS_CH - 1u
             && !(weft_p[P_MPE_ON] && (st & 0x0Fu) >= 1u && (st & 0x0Fu) <= (uint32_t)weft_p[P_MPE_CHANS]))
             continue;                    /* another channel's: for the other FM-1 (MPE members are channels 2..14,
                                           * never channel 1, which the other unit's keys may use) */
+        if (mi_away && !(weft_p[P_MPE_ON] && ch >= 1u && ch <= (uint32_t)weft_p[P_MPE_CHANS])
+            && !(ty == 0x80u || (ty == 0x90u && !d2) || (ty == 0xB0u && (d1 == 120u || d1 == 123u
+                                                                         || (d1 == 64u && d2 < 64u)))))
+            continue;                    /* (0.4) the other unit has the keys: only let go of what still sounds here
+                                          * (MPE member channels are another keyboard's and still play) */
         mi_last = 1u << 24 | st << 16 | d1 << 8 | d2;
-        if ((st & 0x0Fu) == MIDI_CTL_CH) {
-            uint32_t now = plat_ms();
-            if (now - mi_ctl_at > 1500u || mi_away)
-                mi_ctl_fresh = 1;
-            mi_away = 0;
-            mi_ctl_at = now;
-        }
         if (ty == 0xC0u) {
             mi_pc = (int32_t)d1;
             mi_pc_n++;
@@ -1129,13 +1180,6 @@ static void midi_in(void)                /* the audio interrupt, before the engi
         }
         if ((st & 0x0Fu) == MIDI_CTL_CH) {
             midi_ctl(st, d1, d2);
-            continue;
-        }
-        if (ty == 0xB0u && MIDI_KEYS_CH && (st & 0x0Fu) == MIDI_KEYS_CH - 1u
-            && ((d1 >= MI_PAD_NOTE && d1 < MI_PAD_NOTE + NPAD) || (d1 >= MI_ENC_CC && d1 < MI_ENC_CC + 8u)
-                || (d1 >= MI_ENC2_CC && d1 < MI_ENC2_CC + 8u))) {
-            midi_ctl(st, d1, d2);        /* (0.2.4) the Launchkey's custom-mode pads (and encoders) can follow its keys'
-                                          * channel instead of their own: their CCs on KEYS CH are the controller's too */
             continue;
         }
         if (weft_p[P_MPE_ON] && (st & 0x0Fu) >= 1u && (st & 0x0Fu) <= (uint32_t)weft_p[P_MPE_CHANS]) {
@@ -1676,21 +1720,14 @@ static void lk_screen(void)
     uint32_t link = plat_midi_out_link();
     char t[24];
     int k;
-    static uint8_t blanked;
     if (!plat_midi_out_room(TO_USB))
         return;
-    if (mi_away) {                       /* the other unit's turn: our encoder texts cleared once, then quiet */
-        if (!blanked && lkx_room() >= 8 * 2 * 12) {
-            for (k = 0; k < 8; k++) {
-                lk_send(0x06, 0x15u + (uint32_t)k, 0, " ");
-                lk_send(0x06, 0x15u + (uint32_t)k, 1, " ");
-            }
-            blanked = 1;
-        }
+    if (mi_away) {                       /* the other unit's turn: quiet. (0.4: no longer blanked here: the unit taking
+                                          * the Launchkey redraws every display, and a late blank from this one could
+                                          * land on top of it) */
         lkx_drain();
         return;
     }
-    blanked = 0;
     if (link != lk_link || mi_ctl_fresh) {   /* a new connection, or (0.14) this unit's controller back after a pause
                                               * (the other FM-1 may have drawn on it): everything again */
         lk_link = link;
@@ -1785,6 +1822,11 @@ static void input(void)
     if (mi_pc_n != mi_pc_seen) {
         mi_pc_seen = mi_pc_n;
         preset_recall(mi_pc);
+    }
+    if (mi_take_n != mi_take_seen) {    /* (0.4) */
+        mi_take_seen = mi_take_n;
+        app_say("launchkey", "keys here");
+        ui.redraw |= 7;
     }
     for (k = 0; k < 8u; k++) {           /* the controller's encoders: the page's eight values */
         int32_t m = mi_enc[k];

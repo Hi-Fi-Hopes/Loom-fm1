@@ -1,11 +1,15 @@
-# Chapmania 0.19.3: the Launchkey in the other unit's mode (encoders on ch 16): this unit blanks its encoder texts
-# once and then sends nothing (turning a value here sends no text); its own channel (15) again: everything redrawn
+# Chapmania 0.19.3 / 0.20: FM1-B's pads pressed (CC 102..117, any channel): this unit sends nothing more to the
+# Launchkey (turning a value here sends no text); one of its own pads again: everything redrawn
 wait 7600
 midi BE 15 41
 wait 500
-midi BF 15 41
+midi B0 66 7F
+midi B0 66 00
 wait 300
 turn K1 3
 wait 500
-midi BE 16 41
+midi BE 15 41
+wait 500
+midi BE 24 7F
+midi BE 24 00
 wait 500

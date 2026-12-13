@@ -396,3 +396,15 @@ arp on and off. The arp's steps follow the clock's tempo, not its exact tick pos
   Now only sounding voices give way, a released one first (checked on the host with the cap forced to 2: 4 notes
   held gave 4 voices before, 2 now). A voice shed by the overload guard fades out over 3 ms (FADE_SUB sub-blocks)
   instead of dropping 12 dB at once. Host renders unchanged (the host has no limit).
+- 0.20 (Dan asked: stop changing the Launchkey's Keys and Chords channels when moving between the two FM-1s): one
+  Launchkey, its keys (and chords) on channel 1 for both units. Whichever unit's pads were pressed last has the keys,
+  the encoders, the Launchkey's screen and its pad lights. FM1-B's pads now send CC 102-117 (kristaemileelizabeth
+  0.4, its new pad mode), ours CC 36-51, so the two pad modes differ even when the Launchkey's pads follow its keys'
+  channel. The first press of one of our pads while FM1-B has the Launchkey only takes it back (the page stays, the
+  screen says KEYS HERE). The unit without the keys ignores note-ons, bend, wheel, pressure and program changes on
+  its keys' channel but still lets go of notes it is playing (note-offs, sustain up, all notes off); MPE member
+  channels are another keyboard's and still play. The encoders follow too: either unit's encoder mode (channel 15
+  or 16) turns the unit that has the Launchkey, so one encoder mode serves both. Encoders no longer take the
+  Launchkey on their own, and the unit losing it no longer blanks the encoder texts (the one taking it redraws
+  them all). Switching: Shift + the pad-mode pad (13 or 14), let go of Shift, tap the same pad. Tests
+  keys_focus.txt (new), midi_ch.txt and lk_away.txt (updated).

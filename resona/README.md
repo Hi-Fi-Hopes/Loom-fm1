@@ -74,3 +74,16 @@ Settings live at 0xB0000..0xBBFFF, apart from Loom's and Chapmania's, so moving 
 Incoming MIDI clock (any port; 24 ticks a beat) sets the tempo of the arp and the tempo-synced delay, and the ARP page
 shows it. About 500 ms after the last tick the unit goes back to its own TEMPO setting. Start and stop still turn the
 arp on and off. The arp's steps follow the clock's tempo, not its exact tick positions. Test: `tests/clock.txt`.
+
+## One Launchkey for both FM-1s (0.4)
+
+The Launchkey's keys (and chords) can stay on one channel for both units: set KEYS CH to 1 on the MIDI page here
+(Chapmania's is 1). Whichever unit's pads were pressed last has the keys, the encoders, the Launchkey's screen and
+its pad lights. This unit's pads are now CC 102-117 (`launchkey/FM1B-Modules-ch16.syx`, made by
+`tools/make_launchkey_syx.py`; import it again into pad Custom 2); Chapmania's are CC 36-51, so the two pad modes
+differ even when the Launchkey's pads follow its keys' channel. CC or notes 36-51 on CONTROL CH (the old pad mode)
+still work as this unit's pads. The first press of one of our pads while FM1-A has the Launchkey only takes it back
+(the page stays, the screen says "keys here"). The unit without the keys ignores note-ons, bend, wheel, pressure and
+program changes but still lets go of notes it is playing; MPE member channels still play. Either unit's encoder mode
+(channel 15 or 16) turns the unit that has the Launchkey. Switching: Shift + 14 (pad Custom 2), let go of Shift, tap
+14 again. Test `tests/basic.txt` (updated).

@@ -22,13 +22,13 @@ const PAL={1:"#626262",3:"#f6f6f6",5:"#ff2a2a",7:"#661010",9:"#ff8a1e",11:"#6637
 const BRIGHT=[5,9,13,17,21,33,37,41,45,49,53,57,3];
 const rows=document.querySelectorAll("#lkpads .lkrow"), btn=[];
 NAMES.forEach((n,i)=>{const b=document.createElement("button");b.type="button";b.textContent=n;
-  const down=e=>{e.preventDefault();toDevice([0xBF,36+i,127]);b.style.outline="2px solid #fff";};
-  const up=e=>{e.preventDefault();toDevice([0xBF,36+i,0]);b.style.outline="";};
+  const down=e=>{e.preventDefault();toDevice([0xBF,102+i,127]);b.style.outline="2px solid #fff";};
+  const up=e=>{e.preventDefault();toDevice([0xBF,102+i,0]);b.style.outline="";};
   b.addEventListener("pointerdown",down);b.addEventListener("pointerup",up);b.addEventListener("pointercancel",up);
   b.addEventListener("pointerleave",e=>{if(b.style.outline)up(e);});
   rows[i<8?0:1].append(b);btn.push(b);});
 fromDevice(m=>{const st=m[0];if((st&0x0f)!==15||((st&0xf0)!==0x90&&(st&0xf0)!==0xb0))return;
-  const i=m[1]-36;if(i<0||i>15)return;const c=PAL[m[2]];const b=btn[i];
+  const i=m[1]-102;if(i<0||i>15)return;const c=PAL[m[2]];const b=btn[i];
   if(c){b.style.background=c;b.classList.toggle("on",BRIGHT.includes(m[2]));b.style.color=BRIGHT.includes(m[2])?"#000":"#ddd";}
   else{b.style.background="";b.style.color="";}});
 </script>

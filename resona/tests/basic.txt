@@ -24,9 +24,15 @@ expect voices 1
 midi 81 3C 00
 wait 1500
 # the controller's pads are on channel 16: OBJ B (pad 3, CC 38) shows OBJECT B (page 4: EXCITER and DRUMS before); channel 15 (Chapmania's) does not
+# (0.4: channel 15's press hands the Launchkey to FM1-A, so our first press after it only takes it back)
 midi BE 26 7F
 wait 20
 midi BE 26 00
+wait 50
+expect page 0
+midi BF 26 7F
+wait 20
+midi BF 26 00
 wait 50
 expect page 0
 midi BF 26 7F
@@ -55,28 +61,42 @@ wait 20
 midi 8F 26 00
 wait 50
 expect page 4
-# pads that follow the Launchkey's keys channel (2): their CCs still work as pads (OBJ A, then OBJ B)
-midi B1 25 7F
+# pads that follow the Launchkey's keys channel (2): their CCs (0.4: 102..117) still work as pads (OBJ A, then OBJ B)
+midi B1 67 7F
 wait 20
-midi B1 25 00
+midi B1 67 00
 wait 50
 expect page 2
-midi B1 26 7F
+midi B1 68 7F
 wait 20
-midi B1 26 00
+midi B1 68 00
 wait 50
 expect page 4
-# the Launchkey in the other unit's mode (channel 15): this one goes quiet on it, back at the first touch on 16
+# (0.4) FM1-A's pads (CC 36..51 off our CONTROL CH, here a soft press on its channel 15): FM1-A has the keys and the
+# encoders; our encoders' turns and keys are left alone. Our pad again: it takes them back, the page stays
 expect away 0
 midi BE 24 2D
-wait 50
-expect away 0
-midi BE 15 41
+midi BE 24 00
 wait 50
 expect away 1
+midi 91 3C 64
+wait 200
+expect voices 0
+midi 81 3C 00
 midi BF 15 41
 wait 50
+expect away 1
+midi B1 6A 33
+wait 20
+midi B1 6A 00
+wait 50
 expect away 0
+expect page 4
+midi 91 3C 64
+wait 200
+expect voices 1
+midi 81 3C 00
+wait 1500
 # every bank's first sound, a chord: heard, healthy level
 midi C1 10
 wait 200

@@ -1,0 +1,50 @@
+# Chapmania 0.20: one Launchkey, its keys on one channel for both FM-1s. Whichever unit's pads were pressed last has
+# the keys and the encoders. FM1-B's pads are CC 102..117; ours CC 36..51 (here on the keys' channel, as the
+# Launchkey's pads can follow it)
+wait 7600
+expect page 0
+expect preset 128
+# nobody's pads yet: the keys play here
+midi 90 3C 64
+wait 200
+expect held 1
+# FM1-B's pad 5 (soft press): FM1-B has the keys. The note held here still lets go
+midi B0 6A 2A
+midi B0 6A 00
+wait 60
+midi 80 3C 00
+wait 60
+expect held 0
+midi 90 40 64
+wait 200
+expect held 0
+midi 80 40 00
+# its encoders (either unit's encoder mode) leave this unit alone
+midi BE 34 41
+midi BE 34 41
+wait 200
+midi BF 34 41
+midi BF 34 41
+wait 300
+expect preset 128
+# our pad 5 (MIXER): the first press only takes the keys back, the page stays
+midi B0 28 37
+wait 60
+midi B0 28 00
+wait 60
+expect page 0
+midi 90 43 64
+wait 200
+expect held 1
+midi 80 43 00
+shot keys_here.png
+# a second press is MIXER again
+midi B0 28 37
+midi B0 28 00
+wait 100
+expect page 7
+# and FM1-B's encoder mode (channel 16) turns our values while we have the Launchkey
+midi BF 34 41
+midi BF 34 41
+wait 300
+expect preset 129

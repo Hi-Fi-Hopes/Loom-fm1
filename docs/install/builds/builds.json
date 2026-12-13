@@ -1,4 +1,4 @@
 [
-  { "name": "Chapmania", "version": "0.19.6", "unit": "FM1-A", "file": "chapmania-0.19.6-fm1.fwsc", "product": "FM-1_4800" },
-  { "name": "kristaemileelizabeth (KEE)", "version": "0.3.1", "unit": "FM1-B", "file": "kristaemileelizabeth-0.3.1-fm1.fwsc", "product": "FM-1_4900" }
+  { "name": "Chapmania", "version": "0.20", "unit": "FM1-A", "file": "chapmania-0.20-fm1.fwsc", "product": "FM-1_4800" },
+  { "name": "kristaemileelizabeth (KEE)", "version": "0.4", "unit": "FM1-B", "file": "kristaemileelizabeth-0.4-fm1.fwsc", "product": "FM-1_4900" }
 ]

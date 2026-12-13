@@ -43,21 +43,18 @@ midi 81 40 00
 midi C0 05
 wait 300
 expect preset 128
-# CONTROL CH 16: channel 15's encoders no longer reach it; channel 16's do
+# CONTROL CH 16: channel 16's encoders reach it (0.20: and channel 15's still do, as whichever unit has the
+# Launchkey takes the encoders of either unit's encoder mode)
 midi BE 16 41
 midi BE 16 41
-wait 200
-expect p246 16
-midi BE 16 3F
-midi BE 16 3F
 wait 200
 expect p246 16
 midi BF 16 3F
 midi BF 16 3F
 wait 200
 expect p246 15
-midi BE 16 41
-midi BE 16 41
+midi BF 16 41
+midi BF 16 41
 wait 200
 expect p246 16
 # a preset change keeps both
