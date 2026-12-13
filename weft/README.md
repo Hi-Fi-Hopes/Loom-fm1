@@ -368,3 +368,31 @@ quarter of what 0.12 did, less than a six-voice supersaw pad.
   running up and down), JACKPOT (a marquee, the whole row flashing at each arpeggiated note). P_LIGHTS is the last
   parameter (NPARAM 256 = USER_PSIZE: no room for more without a new user-slot layout); IS_KEPT() names the
   parameters a preset leaves alone. Test lights.txt.
+- 0.19.1: Dan, through a CME H2MIDI Pro: the Launchkey's pads worked only part of the time. A pad press is now only
+  a high value (the Launchkey sends 127); values 1-99 on the pads' notes and CCs are ignored. Chapmania's own pad
+  colours (51 and under, sent as notes and CCs on the control channel) coming back through a MIDI box's routing read
+  as presses of other pads before, switching pages by themselves. Test pad_echo.txt.
+- 0.19.2: Dan: FM1-A (KEYS CH 1) still played the Launchkey's channel 2 (meant for FM1-B). MPE on lets its member
+  channels (2 to MEMBERS + 1) play whatever KEYS CH says, and MPE is kept across presets, so it stays on from the
+  K-Board's set-up. The MIDI page now shows MPE and MEMBERS too (cells 3, 4) to turn it off there. Test mpe_ch.txt.
+- 0.19.3: Dan: with the Launchkey in FM1-B's mode (ch 16), FM1-A still wrote its names to the Launchkey's screen.
+  Encoder or pad CCs heard on a channel that is neither this unit's CTRL CH nor its KEYS CH mean the Launchkey is
+  in another unit's mode: Chapmania clears its eight encoder texts once and sends no screen text or pad colours
+  until its own control channel speaks again, then draws everything afresh. Test lk_away.txt (see midi_out.txt).
+
+## MIDI clock
+
+Incoming MIDI clock (any port; 24 ticks a beat) sets the tempo of the arp and the tempo-synced delay, and the ARP page
+shows it. About 500 ms after the last tick the unit goes back to its own TEMPO setting. Start and stop still turn the
+arp on and off. The arp's steps follow the clock's tempo, not its exact tick positions. Test: `tests/clock.txt`.
+- 0.19.5 (on 0.19.4's clock follow): from Dan's hardware via the KEE thread: the Launchkey's pads send their
+  velocity (often under 100), so 0.19.1's "under 100 is an echo" dropped real presses; now only the exact colour
+  last sent to that pad is taken as an echo. And its custom-mode pads arrive on the Launchkey's keys channel: CCs
+  36-51 and the encoder CCs (21-28, 52-59) on KEYS CH (when set) are the controller's too (never notes), and bring
+  this unit back to the Launchkey's screen like CTRL CH does. Test pad_echo.txt.
+- 0.19.6 (found in KEE, 0.3.1): the note limit never held. At the limit, voice_start looked for the oldest voice
+  among all of them, voices at rest included (at rest a voice keeps its released flag and age), so it took a free
+  voice and the notes went past the processor's limit: likely why 0.15.3 showed LIMIT 3/4 with the meter still red.
+  Now only sounding voices give way, a released one first (checked on the host with the cap forced to 2: 4 notes
+  held gave 4 voices before, 2 now). A voice shed by the overload guard fades out over 3 ms (FADE_SUB sub-blocks)
+  instead of dropping 12 dB at once. Host renders unchanged (the host has no limit).
