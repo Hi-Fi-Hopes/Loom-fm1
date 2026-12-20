@@ -199,7 +199,12 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
     }
     wl = wr = 0.0f;
     if (c->dl_mix > 0.0f) {
-        dl_in_acc += (x + y) * 0.25f;
+        if (c->dl_mode == DLM_STEREO) {  /* (0.19.9) STEREO: each side its own input (it was the same mono sum as
+                                          * MONO's before) */
+            dl_in_acc += x * 0.5f;
+            dl_in_r += y * 0.5f;
+        } else
+            dl_in_acc += (x + y) * 0.25f;
         if (dl_half ^= 1u) {
             dl_prev[0] = dl_out[0];
             dl_prev[1] = dl_out[1];
@@ -208,10 +213,46 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
             float o0, o1, f0, f1;
             if (c->dl_mode == DLM_WIDE)  /* (0.18) WIDE: the right side's repeats at three quarters of the time */
                 rd1 = (dl_w + DL_N - (c->dl_len * 3u >> 2)) & (DL_N - 1u);
-            o0 = (float)dl_buf[0][rd] * (1.0f / 16384.0f);
-            o1 = (float)dl_buf[1][rd1] * (1.0f / 16384.0f);
+            if (c->dl_mode == DLM_REVERSE) {   /* (0.19.9) REVERSE: each window of the delay's length read backwards
+                                          * (the read point moves back as the writing moves on: twice the distance a
+                                          * step), two windows half a turn apart, crossfaded so neither jump is heard */
+                uint32_t L = c->dl_rlen, kb, da, db;
+                float ph, wa;
+                if (++dl_rk >= L)
+                    dl_rk = 0;
+                kb = dl_rk + (L >> 1);
+                kb = kb >= L ? kb - L : kb;
+                da = 2u * dl_rk + 2u;
+                db = 2u * kb + 2u;
+                ph = (float)dl_rk * c->dl_rinv;
+                wa = ph < 0.5f ? 2.0f * ph : 2.0f - 2.0f * ph;
+                rd = (dl_w + DL_N - da) & (DL_N - 1u);
+                rd1 = (dl_w + DL_N - db) & (DL_N - 1u);
+                o0 = ((float)dl_buf[0][rd] * wa + (float)dl_buf[0][rd1] * (1.0f - wa)) * (1.0f / 16384.0f);
+                o1 = ((float)dl_buf[1][rd] * wa + (float)dl_buf[1][rd1] * (1.0f - wa)) * (1.0f / 16384.0f);
+            } else if (c->dl_mode == DLM_TAPE) {   /* (0.19.9) TAPE: the read point wanders (wow), each side its own */
+                o0 = frac_read16(dl_buf[0], DL_N, dl_w, c->dl_wd[0]);
+                o1 = frac_read16(dl_buf[1], DL_N, dl_w, c->dl_wd[1]);
+            } else {
+                o0 = (float)dl_buf[0][rd] * (1.0f / 16384.0f);
+                o1 = (float)dl_buf[1][rd1] * (1.0f / 16384.0f);
+            }
             switch (c->dl_mode) {
-            case DLM_STEREO: case DLM_WIDE: f0 = dl_in_acc + o0 * c->dl_fb; f1 = dl_in_acc + o1 * c->dl_fb; break;
+            case DLM_STEREO: f0 = dl_in_acc + o0 * c->dl_fb; f1 = dl_in_r + o1 * c->dl_fb; break;
+            case DLM_WIDE: f0 = dl_in_acc + o0 * c->dl_fb; f1 = dl_in_acc + o1 * c->dl_fb; break;
+            case DLM_TAPE:               /* the repeats through a soft clip: they thicken and round off as they go */
+                f0 = fm_tanhf((dl_in_acc + o0 * c->dl_fb) * 1.4f) * 0.72f;
+                f1 = fm_tanhf((dl_in_acc + o1 * c->dl_fb) * 1.4f) * 0.72f;
+                break;
+            case DLM_DUB: {              /* ping-pong, the repeats band-passed (the low end taken away too) and
+                                          * clipped softly: the feedback can go past 100% and stay in bounds */
+                float h0 = dl_in_acc + o1 * c->dl_fb, h1 = o0;
+                dl_hp[0] += (h0 - dl_hp[0]) * 0.085f;   /* ~300 Hz at the delay's half rate */
+                dl_hp[1] += (h1 - dl_hp[1]) * 0.085f;
+                f0 = fm_tanhf((h0 - dl_hp[0]) * 1.2f) * 0.84f;
+                f1 = fm_tanhf((h1 - dl_hp[1]) * 1.2f) * 0.84f;
+                break;
+            }
             case DLM_MONO: f0 = f1 = dl_in_acc + (o0 + o1) * 0.5f * c->dl_fb; break;
             case DLM_DIFFUSE: {          /* (0.18) ping-pong, each repeat through an allpass: smeared, a wash */
                 int ch;
@@ -237,6 +278,7 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
             dl_buf[1][dl_w] = to16(dl_lp[1]);
             dl_w = (dl_w + 1u) & (DL_N - 1u);
             dl_in_acc = 0.0f;
+            dl_in_r = 0.0f;
             dl_out[0] = fm_fabsf(o0) < 1e-5f ? 0.0f : o0;
             dl_out[1] = fm_fabsf(o1) < 1e-5f ? 0.0f : o1;
         }
@@ -250,8 +292,9 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
         duck_env += (a - duck_env) * (a > duck_env ? 0.01f : 0.00007f);
     }
     if (c->rv_mix > 0.0f) {
-        float d[RV_LINES], sum = 0.0f, mod;
+        float d[RV_LINES], sum = 0.0f, mod, gate_in, gate_g;
         in = (x + y + wl + wr) * 0.25f * c->rv_in;
+        gate_in = fm_fabsf(x + y);
         if (c->bloom) {                  /* (0.18) BLOOM: the pre-delay fed back on itself, a swell into the tail */
             float o = frac_read16(pre_buf, PRE_N, pre_w, c->rv_bd);
             pre_buf[pre_w] = to16(in + o * c->rv_bfb);
@@ -317,8 +360,18 @@ static HOT_AT void HOT(fx_sample)(const fxc_t *c, float *l, float *r)
         } else {
             sh_out = 0.0f;
         }
-        x += (rv_lp[0] + rv_lp[2] - rv_lp[1] * 0.3f) * c->rv_mix * 0.7f * c->duck_gain;
-        y += (rv_lp[1] + rv_lp[3] - rv_lp[0] * 0.3f) * c->rv_mix * 0.7f * c->duck_gain;
+        if (c->rv_gate) {                /* (0.19.9) GATED: the tail cut off once the playing stops for the hold
+                                          * time (SIZE): open at once, closing over ~10 ms */
+            if (gate_in > 0.004f)
+                rv_gcnt = c->rv_hold;
+            else if (rv_gcnt)
+                rv_gcnt--;
+            rv_gg += ((rv_gcnt ? 1.0f : 0.0f) - rv_gg) * (rv_gcnt ? 0.05f : 0.0023f);
+            gate_g = rv_gg;
+        } else
+            gate_g = 1.0f;
+        x += (rv_lp[0] + rv_lp[2] - rv_lp[1] * 0.3f) * c->rv_mix * 0.7f * c->duck_gain * gate_g;
+        y += (rv_lp[1] + rv_lp[3] - rv_lp[0] * 0.3f) * c->rv_mix * 0.7f * c->duck_gain * gate_g;
     }
     x += wl;
     y += wr;
@@ -494,7 +547,7 @@ static HOT_AT __attribute__((noinline)) void HOT(fx_block)(const fxc_t *c, int32
     }
     {                                    /* (0.15.5) the one-pole states that die away, once a block: a value under
                                           * -400 dB to 0 (never heard), so the processor never works on denormals */
-        float *f[] = {&dc_l, &dc_r, &lim_env, &rv_hp, &dl_lp[0], &dl_lp[1], &tp_sat_lp[0], &tp_sat_lp[1],
+        float *f[] = {&dc_l, &dc_r, &lim_env, &rv_hp, &dl_lp[0], &dl_lp[1], &tp_sat_lp[0], &tp_sat_lp[1], &dl_hp[0], &dl_hp[1], &rv_gg,
                       &eq_lo[0], &eq_lo[1], &eq_hi[0], &eq_hi[1], &eq_b[0], &eq_b[1], &eq_l[0], &eq_l[1], &ph_fbk[0], &ph_fbk[1]};
         uint32_t k;
         for (k = 0; k < sizeof f / sizeof f[0]; k++)

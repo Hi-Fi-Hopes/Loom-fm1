@@ -396,3 +396,60 @@ arp on and off. The arp's steps follow the clock's tempo, not its exact tick pos
   Now only sounding voices give way, a released one first (checked on the host with the cap forced to 2: 4 notes
   held gave 4 voices before, 2 now). A voice shed by the overload guard fades out over 3 ms (FADE_SUB sub-blocks)
   instead of dropping 12 dB at once. Host renders unchanged (the host has no limit).
+
+## Strings and pads with characters of their own, 128 more presets (0.19.7)
+
+Dan: many of the strings and pads sounded alike. Loom's 64 pads came over with one envelope, one reverb, one chorus
+and Loom's single LFO, and none of Chapmania's later effects. `weft/tools/revoice.py` now gives each of them (and
+`loom_presets.py` applies it) a character: its own envelope, reverb type (HALL, ROOM, CHAMBER, PLATE, CATHEDRAL,
+CLOUD, BLOOM, DARK, INFINITE), chorus mode, and where it fits a phaser, tape, lo-fi, motion (tremolo, auto-pan,
+pulse), a second LFO, the 0.18 tables (AIR, TUBE, HOLLOW, SPECTRA, SWEEP) or another filter (LP24, LADDER, NOTCH).
+The string sounds are now distinct: PWM STRGS a string machine (ensemble and phaser), SLOW CELLO one cello in a
+small room with a late vibrato, DEEP BOWED a low section, WAVERING a seasick flanged section, CHAMBER STRINGS (was PWM
+STRINGS) a brighter section, TREMOLO STRINGS (was BOWED STRINGS) a bowed tremolo. 19 of Chapmania's own presets
+changed too; the names that were used twice changed (ASH CHOIR, OCTAVE BLOOM, NEBULA, HALO PARTIALS, THUMB PIANO,
+FROSTED BELL).
+
+128 new factory sounds follow Chapmania 1-96, in 8 banks of 16 named on the screen: STRINGS, TEXTURES, KEYS 2,
+BELLS 2, LEADS 2, ATMOSPHERES, PULSES (arps and gated sounds) and WEIRD. They are written in
+`weft/tools/more_presets.py` (pv.py's short names), which writes `weft/more_presets.h`; each has at most 31 values.
+All are on wavetables, mutators and the effects (no added engines). User slots now start at preset 352 (USER 1);
+saved user sounds keep their slot, and all 64 slots stay.
+
+Checked on the host (scratch tools outside the repository): every preset rendered with a 4-note chord, compared by
+spectrum, envelope, movement, stereo width and noise. Among the 95 slow sustained sounds the pairs closer than the
+earlier closest ones went from 16 to 4. Levels: the new sounds are set (AMP LEVEL) to the same loudness as the old
+ones (single-voice leads and arps 6 dB under a chord). Processor: callgrind on the same chord, eng_render's
+instructions: every new or changed preset is at or under 425 M (DREAM SAWS 409 M, SAW CATHEDRAL 498 M, the
+heaviest before). Tests basic.txt and users.txt follow the new user numbering.
+
+## A deeper FX bench: delay and reverb modes, three insert slots (0.19.9)
+
+Dan asked whether any effects duplicated each other and how deep the FX bench could go. An audit (host renders, each
+effect against the others) found one true duplicate: the delay's STEREO mode fed both sides the same mono sum, so it
+sounded exactly like MONO. CATHEDRAL and DARK are close to HALL with SIZE, TONE and MOD turned, but about 30 presets
+use them, so they stay as they are. (0.19.8 is left for the Launchkey work.)
+
+- Delay: STEREO now takes each side's own input. New modes: REVERSE (each window of the delay time read backwards,
+  two windows crossfaded, ping-ponged), TAPE (the read point wanders with a slow wow and a little flutter, repeats
+  through a soft clip, darker) and DUB (ping-pong, repeats band-passed and soft-clipped; the feedback can pass 100%).
+- Reverb: SPRING (short lines, strong wobble, bright and quick) and GATED (a dense 3 s tail cut once the playing
+  stops for the hold time; SIZE sets the hold, 80-680 ms).
+- Three insert slots on the FX pad's new pages FX SLOT 1-3, on the voices' sum before the FX bus, in series. Each has
+  a TYPE, three knobs named by the type, and MIX. Types: LOW PASS and HIGH PASS (CUTOFF, RESO, SWEEP), AUTO-WAH (SENS,
+  RESO, RANGE), DRIVE (DRIVE, TONE, ASYM), FOLD (FOLD, BIAS, TONE), RING MOD (FREQ, WOBBLE, SPREAD), FREQ SHIFT
+  (SHIFT +-1000 Hz, FEEDBACK, SPREAD), COMPRESS (SQUEEZE, SPEED, GAIN), RESONATOR (PITCH, DECAY, CHORD: four tuned
+  combs), SLICER (PATTERN 1-16, RATE 1/4-1/32 at the tempo, SMOOTH; MIX is its depth) and DOUBLER (TIME, DETUNE,
+  SPREAD). RESONATOR and DOUBLER share one buffer: only the first slot using either runs it. Turning TYPE sets the
+  knobs to that type's starting point.
+- The slots live in the 27 values the drum kit had (removed in 0.17): 15 for the slots, 12 spare. Saves from before
+  0.19.9 still hold drum values there, so they are reset as they load: the current sound (WFS2 record, rsv2 = 1 now
+  marks the new meaning) and the user slots (objects now "WFU3"; a "WFU2" object is converted as it is read).
+  Checked on the host with a flash image saved by 0.19.7 with drum values set.
+
+Every existing preset renders bit-identical to 0.19.7 on the host (all delay and reverb modes they use, Loom and
+Chapmania presets sampled). Processor (callgrind, one note, instructions a sample over the 1169 base): the slots cost
+SLICER +79, COMPRESS +109, RING MOD +110, LOW/HIGH PASS +135-149, DOUBLER +140, FOLD +158, AUTO-WAH +167, DRIVE +208,
+RESONATOR +312, FREQ SHIFT +440 (+490 with feedback); delay REVERSE +78, TAPE +116, DUB +90 (PING +58); SPRING
+as HALL, GATED +16. All cost nothing while off. Image 564.9 KB of ~581.5 KB; RAM .data+.bss 83.4 of 96 KB (the
+slots' shared 8 KB buffer). Test weft/tests/fx_slots.txt.

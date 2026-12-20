@@ -1,0 +1,132 @@
+# Chapmania 0.19.9: the insert slots (FX SLOT 1-3, the FX pad's sixth to eighth pages): a type sets its knobs, a
+# resonator and a slicer heard on a chord (fx_slots.wav), the slots kept over a reboot. (A list knob: two
+# encoder steps a value)
+wait 7600
+midi BE 30 7F
+midi BE 30 00
+wait 60
+midi BE 30 7F
+midi BE 30 00
+wait 60
+midi BE 30 7F
+midi BE 30 00
+wait 60
+midi BE 30 7F
+midi BE 30 00
+wait 60
+midi BE 30 7F
+midi BE 30 00
+wait 60
+midi BE 30 7F
+midi BE 30 00
+wait 60
+expect page 39
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+expect p218 1
+expect p219 70
+expect p222 127
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+expect p218 9
+expect p219 32
+expect p222 70
+shot fx_slots.png
+midi BE 30 7F
+midi BE 30 00
+wait 60
+expect page 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+midi BE 15 41
+wait 40
+expect p223 10
+expect p225 64
+wav fx_slots.wav
+midi 90 30 64
+midi 90 37 64
+midi 90 3C 64
+wait 2500
+midi 80 30 00
+midi 80 37 00
+midi 80 3C 00
+wait 2000
+wavstop
+expect peak_db_max 0.5
+press SAVE
+wait 20
+release SAVE
+wait 300
+reboot
+wait 7600
+expect p218 9
+expect p223 10
+expect p219 32
