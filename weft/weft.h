@@ -82,11 +82,12 @@ enum {
     P_O1_RATIO, P_O1_FB, P_O2_RATIO, P_O2_FB,
     /* (0.10) the other engines' own three, each oscillator's (their names change with the engine) */
     P_O1_E1, P_O1_E2, P_O1_E3, P_O2_E1, P_O2_E2, P_O2_E3,
-    /* (0.13) DRUM KIT's own drums: the one being edited, its tuning and level (a view of P_DK + it), and each drum's
-     * tuning and level packed in one value: (v + 125) = (semitones + 12) * 10 + level step (0 off .. 7 as made .. 9) */
-    P_DK_SEL, P_DK_TUNE, P_DK_LVL, P_DK, P_DK_END = P_DK + 24,
+    /* (0.19.9) the three insert FX slots, each TYPE, three knobs (A, B, C: named by the type) and MIX, in the 27 values
+     * 0.13-0.19.7 gave the drum kit (taken out in 0.17): older saves' values there are reset to the defaults (slots
+     * off) as they load. The last 12 are spare */
+    P_FXS, P_FXS_END = P_FXS + 15, P_SPARE = P_FXS_END, P_SPARE_END = P_FXS + 27,
     /* (0.14) MIDI channels, kept across presets like the visuals: the keys' (0 OMNI, 1-16) and the controller's */
-    P_MIDI_KEYS = P_DK_END, P_MIDI_CTL,
+    P_MIDI_KEYS = P_SPARE_END, P_MIDI_CTL,
     /* (0.15) the keys' scale, kept across presets too: what the keys do with it, its root and the scale */
     P_SC_MODE, P_SC_ROOT, P_SC_SCALE,
     P_KEEP2_END,                         /* (P_MIDI_KEYS .. here: not the sound's) */
@@ -121,8 +122,15 @@ enum { AM_UP, AM_DOWN, AM_UPDOWN, AM_ORDER, AM_RANDOM, AM_CHORD,      /* 0.1's s
        AM_SKIP, AM_CRAWL, AM_OCTECHO, AM_BASSCHORD, AM_RANDOCT, AM_STRUM, AM_SPIRAL, NAM };
 enum { AV_KEY, AV_FIXED, AV_ACCENT, AV_RISE, AV_RANDOM, NAV };   /* the arp's velocities */
 enum { CHM_CHORUS, CHM_ENSEMBLE, CHM_FLANGE, CHM_VIBRATO, NCHM };
-enum { DLM_PING, DLM_STEREO, DLM_MONO, DLM_DIFFUSE, DLM_WIDE, NDLM };   /* (0.18 DIFFUSE, WIDE) */
-enum { RVT_HALL, RVT_ROOM, RVT_CHAMBER, RVT_PLATE, RVT_CATHEDRAL, RVT_CLOUD, RVT_BLOOM, RVT_DARK, RVT_INFINITE, NRVT };
+enum { DLM_PING, DLM_STEREO, DLM_MONO, DLM_DIFFUSE, DLM_WIDE, DLM_REVERSE, DLM_TAPE, DLM_DUB, NDLM };   /* (0.18 DIFFUSE,
+                                                                     * WIDE; 0.19.9 REVERSE, TAPE, DUB) */
+enum { RVT_HALL, RVT_ROOM, RVT_CHAMBER, RVT_PLATE, RVT_CATHEDRAL, RVT_CLOUD, RVT_BLOOM, RVT_DARK, RVT_INFINITE,
+       RVT_SPRING, RVT_GATED, NRVT };     /* (0.19.9 SPRING, GATED) */
+/* (0.19.9) the insert slots: a slot's values from P_FXS + 5 * slot, and its types */
+#define NSLOT 3
+enum { SL_TYPE, SL_A, SL_B, SL_C, SL_MIX, SL_N };
+enum { SLT_OFF, SLT_LP, SLT_HP, SLT_WAH, SLT_DRIVE, SLT_FOLD, SLT_RING, SLT_SHIFT, SLT_COMP, SLT_RESO, SLT_SLICER,
+       SLT_DOUBLER, NSLT };
 enum { LT_PLAYED, LT_NOTES, LT_MARQUEE, LT_SPARKLE, LT_BOUNCE, LT_JACKPOT, NLT };   /* (0.19) key lights */
 #define IS_KEPT(p) (((p) >= P_VIS_MODE && (p) < P_KEEP_END) || ((p) >= P_MIDI_KEYS && (p) < P_KEEP2_END) || (p) == P_LIGHTS)
 enum { MOM_OFF, MOM_TREMOLO, MOM_PAN, MOM_PULSE, NMOM };   /* (0.18) motion */
@@ -183,6 +191,12 @@ void eng_isr_poly_pressure(int note, int v);   /* a key's own pressure (poly aft
 void eng_isr_wheel(int v);               /* CC 1, 0..127: deepens LFO 1 */
 void eng_isr_sustain(int on);
 void eng_isr_all_off(void);
+/* (0.19.9) the insert slots' knobs as the screen shows them: RESONATOR's chord and note, SLICER's rate (0 1/4 .. 5
+ * 1/32), FREQ SHIFT's hertz */
+const char *eng_slot_chord_name(int v);
+int eng_slot_note(int v);
+int eng_slot_div(int v);
+float eng_slot_shift_hz(int v);
 extern volatile float eng_ext_bpm;   /* MIDI clock's tempo while it comes; 0 none (app.c midi_in sets it) */
 int eng_voices(void);                    /* voices sounding */
 int eng_held(void);
