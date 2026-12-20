@@ -396,3 +396,29 @@ arp on and off. The arp's steps follow the clock's tempo, not its exact tick pos
   Now only sounding voices give way, a released one first (checked on the host with the cap forced to 2: 4 notes
   held gave 4 voices before, 2 now). A voice shed by the overload guard fades out over 3 ms (FADE_SUB sub-blocks)
   instead of dropping 12 dB at once. Host renders unchanged (the host has no limit).
+
+## Strings and pads with characters of their own, 128 more presets (0.19.7)
+
+Dan: many of the strings and pads sounded alike. Loom's 64 pads came over with one envelope, one reverb, one chorus
+and Loom's single LFO, and none of Chapmania's later effects. `weft/tools/revoice.py` now gives each of them (and
+`loom_presets.py` applies it) a character: its own envelope, reverb type (HALL, ROOM, CHAMBER, PLATE, CATHEDRAL,
+CLOUD, BLOOM, DARK, INFINITE), chorus mode, and where it fits a phaser, tape, lo-fi, motion (tremolo, auto-pan,
+pulse), a second LFO, the 0.18 tables (AIR, TUBE, HOLLOW, SPECTRA, SWEEP) or another filter (LP24, LADDER, NOTCH).
+The string sounds are now distinct: PWM STRGS a string machine (ensemble and phaser), SLOW CELLO one cello in a
+small room with a late vibrato, DEEP BOWED a low section, WAVERING a seasick flanged section, CHAMBER STRINGS (was PWM
+STRINGS) a brighter section, TREMOLO STRINGS (was BOWED STRINGS) a bowed tremolo. 19 of Chapmania's own presets
+changed too; the names that were used twice changed (ASH CHOIR, OCTAVE BLOOM, NEBULA, HALO PARTIALS, THUMB PIANO,
+FROSTED BELL).
+
+128 new factory sounds follow Chapmania 1-96, in 8 banks of 16 named on the screen: STRINGS, TEXTURES, KEYS 2,
+BELLS 2, LEADS 2, ATMOSPHERES, PULSES (arps and gated sounds) and WEIRD. They are written in
+`weft/tools/more_presets.py` (pv.py's short names), which writes `weft/more_presets.h`; each has at most 31 values.
+All are on wavetables, mutators and the effects (no added engines). User slots now start at preset 352 (USER 1);
+saved user sounds keep their slot, and all 64 slots stay.
+
+Checked on the host (scratch tools outside the repository): every preset rendered with a 4-note chord, compared by
+spectrum, envelope, movement, stereo width and noise. Among the 95 slow sustained sounds the pairs closer than the
+earlier closest ones went from 16 to 4. Levels: the new sounds are set (AMP LEVEL) to the same loudness as the old
+ones (single-voice leads and arps 6 dB under a chord). Processor: callgrind on the same chord, eng_render's
+instructions: every new or changed preset is at or under 425 M (DREAM SAWS 409 M, SAW CATHEDRAL 498 M, the
+heaviest before). Tests basic.txt and users.txt follow the new user numbering.
