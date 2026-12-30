@@ -80,7 +80,7 @@ const say = (t) => { $("alert").textContent = ""; $("status").textContent = t; }
 const bad = (t) => { $("status").textContent = ""; $("alert").textContent = t; };
 
 /* firmware families by package identity (fm1.toml id_prefix) */
-const FAMILY = [[/^FM-1_47/, "Loom"], [/^FM-1_48/, "Chapmania"], [/^FM-1_49/, "KEE"]];
+const FAMILY = [[/^FM-1_47/, "Loom"], [/^FM-1_48/, "Chapmania"], [/^FM-1_49/, "KEE"], [/^FM-1_197/, "Zen Machine"]];
 const familyOf = (id) => { for (const [re, n] of FAMILY) if (re.test(id)) return n; return null; };
 const IS_STOCK = (p) => /^FM-1_0\d\d$/.test(p);
 
@@ -99,7 +99,7 @@ function take(raw, label) {
     if (!/^[A-Za-z0-9-]+_[0-9A-Za-z]+$/.test(product)) throw new Error("That file is not an FM1 firmware package (.fwsc), or it is damaged.");
     if (product === "FM-1_099") throw new Error("That is the m-bootloader package. Install m-bootloader with M-Flasher on the computer.");
     if (IS_STOCK(product)) throw new Error("That is M-VAVE's stock firmware. Go back to stock with M-Flasher (Restore a backup) on the computer.");
-    if (!familyOf(product)) throw new Error(`That package (${product}) is not a loom-fm1 firmware. This page only installs Chapmania, KEE and Loom.`);
+    if (!familyOf(product)) throw new Error(`That package (${product}) is not one of ours. This page only installs Chapmania, KEE, Loom and Zen Machine.`);
     const image = logicalImage(raw);
     checkUfw(image);
     chosen = { label, image, product };
