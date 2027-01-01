@@ -7,6 +7,7 @@ import math, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pv import sound_pairs
 from revoice import REVOICE, RENAME
+import new_presets
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 src = open(os.path.join(ROOT, "tools", "presets.py")).read().rsplit("\nmain()", 1)[0]
@@ -68,6 +69,12 @@ def main():
         for i in range(16):
             name, kw = sounds[i] if i < len(sounds) else ("INIT", {})
             p = convert(kw)
+            if len(rows) in new_presets.NEW:   # (0.21) a new sound in this place (the old one too like another)
+                REVOICE.pop(name, None)
+                name, p = new_presets.pairs(len(rows))
+                most = max(most, len(p))
+                rows.append('    {"%s", %d, {%s}},' % (name, len(p), ", ".join("{%s, %s}" % (k, v) for k, v in p)))
+                continue
             if name in REVOICE:          # (0.19.7) Chapmania's own character for the sound: its values replace Loom's
                 over = sound_pairs(REVOICE.pop(name))
                 keys = [k for k, _ in p]

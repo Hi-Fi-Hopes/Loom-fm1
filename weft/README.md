@@ -453,3 +453,25 @@ SLICER +79, COMPRESS +109, RING MOD +110, LOW/HIGH PASS +135-149, DOUBLER +140, 
 RESONATOR +312, FREQ SHIFT +440 (+490 with feedback); delay REVERSE +78, TAPE +116, DUB +90 (PING +58); SPRING
 as HALL, GATED +16. All cost nothing while off. Image 564.9 KB of ~581.5 KB; RAM .data+.bss 83.4 of 96 KB (the
 slots' shared 8 KB buffer). Test weft/tests/fx_slots.txt.
+
+## Near-duplicates replaced, 40 sounds on the new effects, favourites (0.21)
+
+(0.20 was the build Dan turned down; this follows 0.19.9.)
+
+Dan: many presets sounded alike. Every one of the 352 factory presets was rendered with the same chord and compared
+two ways at once: by sound (spectrum in six bands, brightness, attack, sustain, tail, movement, tremolo, width,
+noise) and by settings (tables, mixer, filter, envelopes, effects). The pairs close on both were taken one at a
+time, the more crowded of each pair going, 40 in all (the EP family, mallets, church bells, pipes and organs were
+the thickest clusters). In their places are 40 new sounds built on 0.19.9's effects: insert slots (RESONATOR,
+SLICER, FREQ SHIFT, DOUBLER, AUTO-WAH, DRIVE, FOLD, RING MOD, COMPRESS, filters), REVERSE / TAPE / DUB / STEREO
+delays and SPRING / GATED reverbs, each in keeping with its bank. They are written in `weft/tools/new_presets.py`
+(NEW, keyed by preset number): `loom_presets.py` takes Loom's places, `more_presets.py` and `weft/new_presets.h`
+(NEWP_<number>, used in FACTORY's rows) the others. Every preset keeps its number, so program changes, the saved
+sound and the user slots are untouched. With the same measure, the pairs under the closeness mark went from 273 to
+205. Levels matched to each bank (AMP LEVEL); processor: every new sound at or under DREAM SAWS (413 M, callgrind,
+4-note chord).
+
+Favourites: SAVE + PLAY marks the current preset as a favourite (again: the mark comes off); SAVE + SEQ turns
+FAVOURITES ONLY on or off, and then PRESET (the knob or the Launchkey's encoder) steps through the marked presets
+alone. A favourite shows a small square before its name in the header and FAV after its bank when chosen. Kept in
+a new store object OBJ_FAVS (0xCE000, "WFF1": a bit per preset number, user slots included). Tests favs.txt.

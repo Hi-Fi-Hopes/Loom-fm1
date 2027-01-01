@@ -18,11 +18,14 @@ A sound is a dict of short keys; sound_pairs() turns it into (C parameter, C val
   ch chr chd chm                chorus mix, rate, depth, mode (CHORUS ENSEMBLE FLANGE VIBRATO)
   ph phr phd phf                phaser
   dl dlt dlf dlto dlm           delay mix, time (0..7: 1/16 1/8T 1/8 1/8D 1/4 1/4T 1/4D 1/2), feedback, tone, mode
+                                (PING STEREO MONO DIFFUSE WIDE REVERSE TAPE DUB)
   wow flut sat                  tape
-  rv rvs rvt rvm rvtype shim pre locut freeze   reverb (HALL ROOM CHAMBER PLATE CATHEDRAL CLOUD BLOOM DARK INFINITE)
+  rv rvs rvt rvm rvtype shim pre locut freeze   reverb (HALL ROOM CHAMBER PLATE CATHEDRAL CLOUD BLOOM DARK INFINITE
+                                SPRING GATED)
   bits dec eql eqm eqf eqh width duck
   mo mor mod                    motion (TREMOLO PAN PULSE)
   press pressamt                pressure's destination and amount
+  x1 x2 x3 = (type, a, b, c, mix)   (0.19.9) insert slots: LP HP WAH DRIVE FOLD RING SHIFT COMP RESO SLICER DOUBLER
   mt = [(source, dest, amount), ...]   matrix slots (MS_ names without MS_, D_ names without D_)
   mac = [values]                macros 1..
 """
@@ -81,7 +84,7 @@ SIMPLE = [  # key, C parameter, enum prefix (None: a number)
     ("press", "P_PRESS_DST", "D_"), ("pressamt", "P_PRESS_AMT", None),
 ]
 MOM = {"PAN": "MOM_PAN"}
-KEYS = {k for k, _, _ in SIMPLE} | {"e1", "e2", "e3", "e4", "l1", "l2", "l3", "l4", "mt", "mac", "name"} | \
+KEYS = {k for k, _, _ in SIMPLE} | {"e1", "e2", "e3", "e4", "l1", "l2", "l3", "l4", "mt", "mac", "name", "x1", "x2", "x3"} | \
     {"e%d%s" % (n, s) for n in range(1, 5) for s in ("h", "d", "dst", "amt")} | \
     {"l%d%s" % (n, s) for n in range(1, 5) for s in ("dly", "fade", "key", "ph")}
 
@@ -122,6 +125,12 @@ def sound_pairs(s):
         for suf, f in (("dly", "L_DLY"), ("fade", "L_FADE"), ("key", "L_KEY"), ("ph", "L_PHASE")):
             if "l%d%s" % (n, suf) in s:
                 out.append(("%s + %s" % (l, f), str(s["l%d%s" % (n, suf)])))
+    for n in range(3):
+        if "x%d" % (n + 1) in s:
+            ty, a, b, c, mix = s["x%d" % (n + 1)]
+            base = "P_FXS + %d" % (5 * n)
+            out += [(base, "SLT_" + ty), (base + " + 1", str(a)), (base + " + 2", str(b)), (base + " + 3", str(c)),
+                    (base + " + 4", str(mix))]
     for k, (src, dst, amt) in enumerate(s.get("mt", [])):
         b = "P_MT + %d" % (4 * k)
         out += [(b + " + MT_SRC", "MS_" + src), (b + " + MT_DST", "D_" + dst), (b + " + MT_AMT", str(amt))]

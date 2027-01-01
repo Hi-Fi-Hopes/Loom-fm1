@@ -7,6 +7,7 @@ same loudness; tools outside the repository measured it. Run from the repository
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pv import sound_pairs
+import new_presets
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -330,6 +331,10 @@ def main():
         for name, s in sounds:
             assert len(name) <= 16 and name not in names, name
             names.append(name)
+            at = 224 + len(rows)
+            if at in new_presets.NEW:     # (0.21) a new sound in this place: new_presets.h's row
+                rows.append("    NEWP_%d," % at)
+                continue
             p = sound_pairs(s)
             if name in LEVEL:
                 p.append(("P_AMP_LVL", str(LEVEL[name])))
