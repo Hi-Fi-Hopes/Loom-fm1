@@ -1364,6 +1364,9 @@ static float dap_buf[2][DAP_N];
 static uint32_t dap_w[2];
 static const uint16_t DAP_LEN[2] = {347, 461};
 static float duck_env, mo_ph;
+/* (0.19.9) STEREO's right input, REVERSE's window step, TAPE's wow, DUB's low cut, GATED's gate */
+static float dl_in_r, dl_wow_ph, dl_hp[2], rv_gg;
+static uint32_t dl_rk, rv_gcnt;
 static const float DL_DIV[NDLY_DIV] = {1.0f, 4.0f / 3.0f, 2.0f, 3.0f, 4.0f, 8.0f / 3.0f, 6.0f, 8.0f};
 
 static inline float frac_read(const float *b, uint32_t n, uint32_t w, float d)
@@ -1405,6 +1408,10 @@ typedef struct {
     uint32_t rv_li[RV_LINES];
     uint8_t rv_all, bloom, mo_mode;
     float duck, duck_gain, mo_inc, mo_depth;
+    /* (0.19.9) REVERSE's window and its inverse, TAPE's two read distances, GATED's gate and hold */
+    uint32_t dl_rlen, rv_hold;
+    float dl_rinv, dl_wd[2];
+    uint8_t rv_gate;
 } fxc_t;
 
 static float db_gain(int v) { return fm_exp2f((float)v * (12.0f / 64.0f) * 0.16609640f); }   /* -64..63: ±12 dB */
@@ -1423,20 +1430,46 @@ static void fx_coefs(fxc_t *c)
     while (len > (float)(DL_N - 4u))
         len *= 0.5f;
     c->dl_len = (uint32_t)len;
+    if (c->dl_mode == DLM_REVERSE) {     /* (0.19.9) a window reads back over twice its length */
+        uint32_t L = c->dl_len;
+        while (2u * L + 4u > DL_N)
+            L >>= 1;
+        c->dl_rlen = L < 8u ? 8u : L;
+        c->dl_rinv = 1.0f / (float)c->dl_rlen;
+    } else if (c->dl_mode == DLM_TAPE) { /* (0.19.9) a slow wow (0.7 Hz, ~7 cents) and a little flutter, each side
+                                          * a little apart; the repeats darker */
+        float a = 6.2831853f * dl_wow_ph, w = 18.0f + 0.004f * len;
+        c->dl_wd[0] = len + w * (1.0f + fm_sinf(a)) + 1.5f * fm_sinf(9.0f * a);
+        c->dl_wd[1] = len + w * (1.0f + fm_sinf(a + 0.9f)) + 1.5f * fm_sinf(9.0f * a + 2.0f);
+        c->dl_wd[0] = fm_minf(c->dl_wd[0], (float)(DL_N - 8u));
+        c->dl_wd[1] = fm_minf(c->dl_wd[1], (float)(DL_N - 8u));
+        dl_wow_ph += 0.7f * SUB_DT;
+        if (dl_wow_ph >= 1.0f)
+            dl_wow_ph -= 1.0f;
+        c->dl_damp *= 0.7f;
+    } else if (c->dl_mode == DLM_DUB) {  /* (0.19.9) DUB: feedback past 100% at the top (its clip holds it) */
+        c->dl_fb *= 1.15f;
+        c->dl_damp *= 0.8f;
+    }
     c->rv_mix = fm_clampf(u7(weft_p[P_RV_MIX]) + gmod[D_RVMIX], 0.0f, 1.0f);
     t60 = 0.8f * fm_exp2f(u7(weft_p[P_RV_SIZE]) * 5.2f);   /* 0.8 s .. 30 s */
     {                                    /* (0.18) the reverb's type: the same network, set differently (same cost;
                                           * CLOUD wobbles all four lines, BLOOM feeds its pre-delay back) */
-        static const float LS[NRVT] = {1.0f, 0.34f, 0.6f, 0.5f, 1.0f, 1.0f, 1.0f, 0.85f, 1.0f};   /* line lengths */
-        static const float TS[NRVT] = {1.0f, 0.35f, 0.6f, 0.8f, 2.0f, 1.4f, 1.6f, 1.2f, 1.0f};    /* decay */
-        static const float AG[NRVT] = {0.62f, 0.55f, 0.6f, 0.72f, 0.66f, 0.7f, 0.7f, 0.62f, 0.68f};   /* diffusion */
-        static const float DS[NRVT] = {1.0f, 1.0f, 1.0f, 1.15f, 0.85f, 0.9f, 0.9f, 0.45f, 0.95f};   /* damping */
-        static const float MS[NRVT] = {1.0f, 0.5f, 0.7f, 0.6f, 0.8f, 2.5f, 1.5f, 1.3f, 1.2f};     /* wobble */
+        static const float LS[NRVT] = {1.0f, 0.34f, 0.6f, 0.5f, 1.0f, 1.0f, 1.0f, 0.85f, 1.0f, 0.16f, 0.7f};   /* line lengths */
+        static const float TS[NRVT] = {1.0f, 0.35f, 0.6f, 0.8f, 2.0f, 1.4f, 1.6f, 1.2f, 1.0f, 0.6f, 1.0f};    /* decay */
+        static const float AG[NRVT] = {0.62f, 0.55f, 0.6f, 0.72f, 0.66f, 0.7f, 0.7f, 0.62f, 0.68f, 0.78f, 0.72f};   /* diffusion */
+        static const float DS[NRVT] = {1.0f, 1.0f, 1.0f, 1.15f, 0.85f, 0.9f, 0.9f, 0.45f, 0.95f, 1.3f, 1.0f};   /* damping */
+        static const float MS[NRVT] = {1.0f, 0.5f, 0.7f, 0.6f, 0.8f, 2.5f, 1.5f, 1.3f, 1.2f, 4.0f, 0.6f};     /* wobble */
         int ty = (int)((uint32_t)weft_p[P_RV_TYPE] % NRVT);
         float d = 0.12f + 0.83f * u7(weft_p[P_RV_TONE]);
         t60 *= TS[ty];
         if (ty == RVT_INFINITE)          /* INFINITE: a tail that hardly dies, the sound still feeding it */
             t60 = 120.0f;
+        c->rv_gate = ty == RVT_GATED && !freeze;   /* (0.19.9) GATED: a dense 3 s tail, cut after SIZE's hold */
+        if (c->rv_gate) {
+            t60 = 3.0f;
+            c->rv_hold = (uint32_t)(WEFT_SR * (0.08f + 0.6f * u7(weft_p[P_RV_SIZE])));
+        }
         for (i = 0; i < RV_LINES; i++) {
             c->rv_len[i] = (float)RV_LEN[i] * LS[ty];
             c->rv_li[i] = (uint32_t)c->rv_len[i];
@@ -1834,6 +1867,330 @@ static void c2_run(uint32_t arg)
         voice_sub(c2_job.v[k], c2_job.g, c2_lr, 0, c2_job.m, c2_job.inv_m, c2_job.newest);
 }
 int eng_two_cores;                       /* 1: the second core runs (app_init) */
+/* ------------------------------------------------------------ insert slots --- */
+/* (0.19.9) three insert effects on the voices' sum, before the FX bus (lo-fi, phaser, chorus...), in series 1, 2, 3.
+ * Each slot has a TYPE, three knobs (A, B, C: their meaning the type's) and MIX. They run from the flash, a block at
+ * a time, and cost nothing while every slot is OFF. RESONATOR and DOUBLER share one buffer: the first slot that uses
+ * either has it, a second one passes its sound through as it is. */
+#define SLB_N 4096u
+static int16_t slb[SLB_N];               /* RESONATOR's four combs (1024 each) or DOUBLER's line (4096) */
+static int slb_owner = -1, slb_type;
+static uint32_t slb_w;
+typedef struct {
+    int type;
+    svf_t f[2];
+    float env, ph, ph2, g, lp[4], dc[2], fb[2], hd[2];
+    float hx[2][8][2], hy[2][8][2];      /* FREQ SHIFT's two allpass chains a side: their last two ins and outs */
+    int step;
+} slot_t;
+static slot_t sl[NSLOT];
+static const float HIL_C[8] = {0.47940087f, 0.87621849f, 0.97659759f, 0.99749926f,    /* (Olli Niemitalo's 90-degree */
+                               0.16175850f, 0.73302893f, 0.94534970f, 0.99059916f};   /* pair, the coefficients squared) */
+static const int8_t SL_CHORD[8][4] = {{0, 12, 24, 36}, {0, 7, 12, 19}, {0, 4, 7, 12}, {0, 3, 7, 12}, {0, 5, 7, 12},
+                                      {0, 4, 7, 11}, {0, 3, 7, 10}, {0, 2, 3, 7}};
+static const uint16_t SL_PAT[16] = {0x5555, 0x7777, 0x3333, 0x0F0F, 0x4949, 0x2D2D, 0x00FF, 0x0101,
+                                    0x1111, 0xDB6D, 0x8F8F, 0xB5AD, 0x6DB6, 0xFEFE, 0x9249, 0xEAAA};
+static const float SL_DIV[6] = {4.0f, 2.0f, 4.0f / 3.0f, 1.0f, 2.0f / 3.0f, 0.5f};   /* in sixteenths: 1/4 .. 1/32 */
+const char *eng_slot_chord_name(int v)
+{
+    static const char *const N[8] = {"OCTAVES", "FIFTHS", "MAJOR", "MINOR", "SUS 4", "MAJ 7", "MIN 7", "CLUSTER"};
+    return N[(uint32_t)v * 8u / 128u];
+}
+int eng_slot_div(int v) { return (int)((uint32_t)v * 6u / 128u); }
+int eng_slot_note(int v) { return 36 + (v * 48 + 63) / 127; }
+float eng_slot_shift_hz(int v)
+{
+    float s = (float)(v - 64) * (1.0f / 63.0f);
+    return (s < 0.0f ? -s : s) * s * 1000.0f;
+}
+
+static inline float hil(float c, float *xs, float *ys, float x)   /* one second-order allpass section in z^-2 */
+{
+    float y = c * (x + ys[1]) - xs[1];
+    xs[1] = xs[0];
+    xs[0] = x;
+    ys[1] = ys[0];
+    ys[0] = y;
+    return y;
+}
+
+static void slot_run(int k, slot_t *s, float *bl, float *br, uint32_t m)
+{
+    const int8_t *p = &weft_p[P_FXS + SL_N * k];
+    float a = u7(p[SL_A]), b = u7(p[SL_B]), c = u7(p[SL_C]), mix = u7(p[SL_MIX]), dry = 1.0f - mix;
+    uint32_t i;
+    int ch;
+    switch (s->type) {
+    case SLT_LP: case SLT_HP: case SLT_WAH: {   /* the filters: CUTOFF, RESO, SWEEP (a slow LFO, 0 still); AUTO-WAH:
+                                                 * SENS, RESO, RANGE (the playing's level moves a band pass) */
+        svf_c fc;
+        float hz, k2;
+        if (s->type == SLT_WAH) {
+            hz = 180.0f * fm_exp2f((1.0f + 4.0f * c) * fm_minf(1.0f, s->env * (0.5f + 12.0f * a * a)));
+            k2 = 1.5f - 1.4f * b;
+        } else {
+            float sw = 0.0f;
+            if (p[SL_C]) {
+                s->ph += (0.02f * fm_exp2f(7.0f * c)) * (float)m * INV_SR;
+                if (s->ph >= 1.0f)
+                    s->ph -= 1.0f;
+                sw = 1.5f * tsin_p(s->ph);
+            }
+            hz = 20.0f * fm_exp2f(a * 10.0f + sw);
+            k2 = 2.0f - 1.9f * b;
+        }
+        svf_coefs(&fc, g_of(hz), k2);
+        for (i = 0; i < m; i++) {
+            float in[2] = {bl[i], br[i]}, lp, bp, hp, o[2];
+            if (s->type == SLT_WAH) {
+                float e = fm_fabsf(in[0]) + fm_fabsf(in[1]);
+                s->env += (e - s->env) * (e > s->env ? 0.01f : 0.0004f);
+            }
+            for (ch = 0; ch < 2; ch++) {
+                svf_run(&s->f[ch], &fc, in[ch], &lp, &bp, &hp);
+                o[ch] = s->type == SLT_LP ? lp : s->type == SLT_HP ? hp : bp * (2.0f + 4.0f * k2);
+            }
+            bl[i] = in[0] * dry + o[0] * mix;
+            br[i] = in[1] * dry + o[1] * mix;
+        }
+        for (ch = 0; ch < 2; ch++) {
+            s->f[ch].ic1 = fm_flush(s->f[ch].ic1);
+            s->f[ch].ic2 = fm_flush(s->f[ch].ic2);
+        }
+        s->env = fm_flush(s->env);
+        break;
+    }
+    case SLT_DRIVE: case SLT_FOLD: {     /* DRIVE: DRIVE, TONE, ASYM (a bias: even harmonics); FOLD: FOLD, BIAS, TONE */
+        float g = s->type == SLT_DRIVE ? 1.0f + 30.0f * a * a : 1.0f + 7.0f * a;
+        float bias = s->type == SLT_DRIVE ? 0.5f * c : b - 0.5f, tone = s->type == SLT_DRIVE ? b : c;
+        float tg = g_of(700.0f * fm_exp2f(tone * 4.8f)), lpk = tg / (1.0f + tg);
+        float off = s->type == SLT_DRIVE ? fm_tanhf(bias) : 0.0f;
+        float mk = s->type == SLT_DRIVE ? 1.0f / (1.0f + 0.3f * (g - 1.0f)) : 0.4f;
+        for (i = 0; i < m; i++) {
+            float in[2] = {bl[i], br[i]}, o;
+            for (ch = 0; ch < 2; ch++) {
+                if (s->type == SLT_DRIVE) {
+                    o = fm_tanhf(in[ch] * g + bias) - off;
+                } else {                 /* a sine folder: past full scale the wave turns back on itself */
+                    o = tsin((in[ch] * g + bias) * 0.25f);
+                }
+                s->dc[ch] += (o - s->dc[ch]) * 0.0005f;   /* the bias's offset taken away (~3.5 Hz) */
+                o -= s->dc[ch];
+                s->lp[ch] += (o - s->lp[ch]) * lpk;
+                in[ch] = in[ch] * dry + s->lp[ch] * mk * mix;
+            }
+            bl[i] = in[0];
+            br[i] = in[1];
+        }
+        for (ch = 0; ch < 2; ch++) {
+            s->lp[ch] = fm_flush(s->lp[ch]);
+            s->dc[ch] = fm_flush(s->dc[ch]);
+        }
+        break;
+    }
+    case SLT_RING: {                     /* FREQ (20 Hz .. 10 kHz), WOBBLE (a slow swing, up to an octave), SPREAD
+                                          * (the right side's carrier up to a fifth higher) */
+        float hz, inc0, inc1;
+        s->ph2 += 0.23f * (float)m * INV_SR;
+        if (s->ph2 >= 1.0f)
+            s->ph2 -= 1.0f;
+        hz = 20.0f * fm_exp2f(9.0f * a + b * tsin_p(s->ph2));
+        inc0 = hz * INV_SR;
+        inc1 = inc0 * fm_exp2f(0.585f * c);
+        for (i = 0; i < m; i++) {
+            float o0, o1;
+            s->ph += inc0;
+            if (s->ph >= 1.0f)
+                s->ph -= 1.0f;
+            s->hd[0] += inc1;
+            if (s->hd[0] >= 1.0f)
+                s->hd[0] -= 1.0f;
+            o0 = bl[i] * tsin_p(s->ph) * 1.4f;
+            o1 = br[i] * tsin_p(s->hd[0]) * 1.4f;
+            bl[i] = bl[i] * dry + o0 * mix;
+            br[i] = br[i] * dry + o1 * mix;
+        }
+        break;
+    }
+    case SLT_SHIFT: {                    /* SHIFT (-1000 .. +1000 Hz, finest near the middle), FEEDBACK (the shifted
+                                          * sound shifted again: a rising or falling spiral), SPREAD (the right side
+                                          * shifted the other way at full) */
+        float hz = eng_slot_shift_hz(p[SL_A]), fb = 0.9f * b, inc[2];
+        inc[0] = hz * INV_SR;
+        inc[1] = hz * (1.0f - 2.0f * c) * INV_SR;
+        for (i = 0; i < m; i++) {
+            float in[2] = {bl[i], br[i]};
+            for (ch = 0; ch < 2; ch++) {
+                float x = in[ch] + s->fb[ch] * fb, ia = x, qb = x, ph, o;
+                int q;
+                for (q = 0; q < 4; q++) {
+                    ia = hil(HIL_C[q], s->hx[ch][q], s->hy[ch][q], ia);
+                    qb = hil(HIL_C[4 + q], s->hx[ch][4 + q], s->hy[ch][4 + q], qb);
+                }
+                ph = ch ? s->ph2 : s->ph;
+                ph += inc[ch];
+                ph = ph >= 1.0f ? ph - 1.0f : ph < 0.0f ? ph + 1.0f : ph;
+                if (ch)
+                    s->ph2 = ph;
+                else
+                    s->ph = ph;
+                o = s->hd[ch] * tsin_p(ph + 0.25f) + qb * tsin_p(ph);   /* (path A a sample late: in quadrature) */
+                s->hd[ch] = ia;
+                s->fb[ch] = fb > 0.0f ? fm_tanhf(o) : 0.0f;
+                in[ch] = in[ch] * dry + o * mix;
+            }
+            bl[i] = in[0];
+            br[i] = in[1];
+        }
+        for (ch = 0; ch < 2; ch++) {
+            int q;
+            for (q = 0; q < 8; q++) {
+                s->hx[ch][q][0] = fm_flush(s->hx[ch][q][0]);
+                s->hx[ch][q][1] = fm_flush(s->hx[ch][q][1]);
+                s->hy[ch][q][0] = fm_flush(s->hy[ch][q][0]);
+                s->hy[ch][q][1] = fm_flush(s->hy[ch][q][1]);
+            }
+            s->fb[ch] = fm_flush(s->fb[ch]);
+            s->hd[ch] = fm_flush(s->hd[ch]);
+        }
+        break;
+    }
+    case SLT_COMP: {                     /* SQUEEZE (the threshold, -6 .. -40 dB, at 4:1), SPEED (the release: slow
+                                          * 0.8 s .. quick 40 ms), GAIN (make-up, 0 .. +18 dB) */
+        float thr = 0.5f * fm_exp2f(-5.6f * a), rel = fm_expf(-1.0f / (WEFT_SR * (0.8f - 0.76f * b)));
+        float mk = fm_exp2f(3.0f * c) * fm_exp2f(0.375f * fm_log2f(0.25f / thr)), tg = 1.0f;   /* (half the cut a
+                                                                      * -12 dB peak takes, given back) */
+        for (i = 0; i < m; i++) {
+            float e = fm_maxf(fm_fabsf(bl[i]), fm_fabsf(br[i]));
+            s->env = e > s->env ? s->env + (e - s->env) * 0.08f : e + (s->env - e) * rel;
+            if (i == 0 || i == m / 2) {  /* the gain worked out twice a block, eased between */
+                tg = s->env > thr ? fm_exp2f(-0.75f * fm_log2f(s->env / thr)) : 1.0f;
+                s->ph2 = tg;
+            }
+            s->g += (s->ph2 - s->g) * 0.05f;
+            bl[i] = bl[i] * dry + bl[i] * s->g * mk * mix;
+            br[i] = br[i] * dry + br[i] * s->g * mk * mix;
+        }
+        s->env = fm_flush(s->env);
+        break;
+    }
+    case SLT_RESO: {                     /* PITCH (C2 .. C6), DECAY (0.2 .. 8 s), CHORD: four tuned combs, the
+                                          * sound ringing them */
+        const int8_t *cd = SL_CHORD[(uint32_t)p[SL_C] * 8u / 128u];
+        float d[4], g[4], t60 = 0.2f * fm_exp2f(5.3f * b), ing;
+        int note = eng_slot_note(p[SL_A]), q;
+        for (q = 0; q < 4; q++) {
+            float hz = 440.0f * fm_exp2f((float)(note + cd[q] - 69) * (1.0f / 12.0f));
+            d[q] = fm_clampf(WEFT_SR / hz, 2.0f, 1020.0f);
+            g[q] = fm_exp2f(-9.9657843f * d[q] / (WEFT_SR * t60));
+        }
+        ing = 0.35f * fm_sqrtf(1.0f - g[0] * g[0]) + 0.02f;
+        for (i = 0; i < m; i++) {
+            float in = (bl[i] + br[i]) * ing, o[4];
+            for (q = 0; q < 4; q++) {
+                int16_t *bq = slb + 1024 * q;
+                o[q] = frac_read16(bq, 1024u, slb_w, d[q]);
+                s->lp[q] += (o[q] - s->lp[q]) * 0.7f;
+                bq[slb_w] = to16(in + s->lp[q] * g[q]);
+            }
+            slb_w = (slb_w + 1u) & 1023u;
+            bl[i] = bl[i] * dry + (o[0] + o[2]) * 0.7f * mix;
+            br[i] = br[i] * dry + (o[1] + o[3]) * 0.7f * mix;
+        }
+        for (q = 0; q < 4; q++)
+            s->lp[q] = fm_flush(s->lp[q]);
+        break;
+    }
+    case SLT_SLICER: {                   /* PATTERN (16), RATE (1/4 .. 1/32 a step), SMOOTH (the edges, 0.5 .. 30 ms):
+                                          * the sound gated in a rhythm at the tempo; MIX is its depth */
+        uint16_t pat = SL_PAT[(uint32_t)p[SL_A] >> 3];
+        float inc = 1.0f / (sixteenth() * SL_DIV[eng_slot_div(p[SL_B])]);
+        float sm = 1.0f - fm_expf(-1.0f / (WEFT_SR * (0.0005f + 0.03f * c * c)));
+        if (!eng_voices()) {             /* (silent: the pattern starts again with the next note) */
+            s->ph = 0.0f;
+            s->step = 0;
+        }
+        for (i = 0; i < m; i++) {
+            float tg = ((pat >> s->step) & 1u) && s->ph < 0.85f ? 1.0f : 0.0f;
+            s->g += (tg - s->g) * sm;
+            s->ph += inc;
+            if (s->ph >= 1.0f) {
+                s->ph -= 1.0f;
+                s->step = (s->step + 1) & 15;
+            }
+            bl[i] *= dry + s->g * mix;
+            br[i] *= dry + s->g * mix;
+        }
+        break;
+    }
+    case SLT_DOUBLER: {                  /* TIME (8 .. 35 ms), DETUNE (the taps' drift, up to 2 ms), SPREAD: two
+                                          * drifting copies, one to each side */
+        float t0 = (0.008f + 0.027f * a) * WEFT_SR, dep = 0.002f * WEFT_SR * b, da, db, sp = c;
+        s->ph += 0.31f * (float)m * INV_SR;
+        if (s->ph >= 1.0f)
+            s->ph -= 1.0f;
+        s->ph2 += 0.43f * (float)m * INV_SR;
+        if (s->ph2 >= 1.0f)
+            s->ph2 -= 1.0f;
+        da = t0 + dep * (1.0f + tsin_p(s->ph));
+        db = t0 * 1.37f + dep * (1.0f + tsin_p(s->ph2));
+        for (i = 0; i < m; i++) {
+            float ta, tb, wl, wr;
+            slb[slb_w] = to16((bl[i] + br[i]) * 0.5f);
+            ta = frac_read16(slb, SLB_N, slb_w, da);
+            tb = frac_read16(slb, SLB_N, slb_w, db);
+            slb_w = (slb_w + 1u) & (SLB_N - 1u);
+            wl = ta * (0.5f + 0.5f * sp) + tb * (0.5f - 0.5f * sp);
+            wr = tb * (0.5f + 0.5f * sp) + ta * (0.5f - 0.5f * sp);
+            bl[i] = bl[i] * (1.0f - 0.3f * mix) + wl * 0.8f * mix;
+            br[i] = br[i] * (1.0f - 0.3f * mix) + wr * 0.8f * mix;
+        }
+        break;
+    }
+    default: break;
+    }
+}
+
+static __attribute__((noinline)) void slots_block(int32_t *lr, uint32_t j, uint32_t m)
+{
+    float bl[SUB], br[SUB];
+    int k, any = 0, owner = -1;
+    uint32_t i;
+    for (k = 0; k < NSLOT; k++) {
+        int t = (int)((uint32_t)weft_p[P_FXS + SL_N * k + SL_TYPE] % NSLT);
+        if (t != sl[k].type) {           /* a new type: its state from silence */
+            __builtin_memset(&sl[k], 0, sizeof sl[k]);
+            sl[k].type = t;
+            sl[k].g = 1.0f;
+        }
+        any |= t != SLT_OFF;
+        if (owner < 0 && (t == SLT_RESO || t == SLT_DOUBLER))
+            owner = k;
+    }
+    if (!any)
+        return;
+    if (owner >= 0 && (owner != slb_owner || sl[owner].type != slb_type)) {   /* the shared buffer's new user: cleared */
+        __builtin_memset(slb, 0, sizeof slb);
+        slb_w = 0;
+    }
+    slb_owner = owner;
+    slb_type = owner >= 0 ? sl[owner].type : 0;
+    for (i = 0; i < m; i++) {
+        bl[i] = (float)lr[2 * (j + i)] * (1.0f / 8388607.0f);
+        br[i] = (float)lr[2 * (j + i) + 1] * (1.0f / 8388607.0f);
+    }
+    for (k = 0; k < NSLOT; k++) {
+        int t = sl[k].type;
+        if (t == SLT_OFF || ((t == SLT_RESO || t == SLT_DOUBLER) && k != owner))
+            continue;
+        slot_run(k, &sl[k], bl, br, m);
+    }
+    for (i = 0; i < m; i++) {
+        lr[2 * (j + i)] = (int32_t)(fm_clampf(bl[i], -200.0f, 200.0f) * 8388607.0f);
+        lr[2 * (j + i) + 1] = (int32_t)(fm_clampf(br[i], -200.0f, 200.0f) * 8388607.0f);
+    }
+}
+
 static void voices_two_cores(const eb_t *g, int32_t *lr, uint32_t j, uint32_t m, float inv_m, int newest)
 {
     int v, k = 0, act[NVOICE], na = 0, on2 = 0;
@@ -1975,6 +2332,7 @@ void eng_render(int32_t *lr, uint32_t n, float gain)
         if (newest >= 0)
             for (e = 0; e < NENV; e++)
                 weft_view.env[e] = vc[newest].env[e].lvl;
+        slots_block(lr, j, m);           /* (0.19.9) the insert slots */
         (eng_code_ram ? PLAT_FAR(fx_block_r) : fx_block_f)(&fxc, lr, j, m, gain);
     }
     v = eng_voices();

@@ -1,0 +1,75 @@
+# Chapmania 0.21: favourites. SAVE + PLAY marks presets 3 and 6 (the PRESET encoder, two messages a step), SAVE + SEQ
+# turns FAVOURITES ONLY on: PRESET then steps 3 > 6 > 3 (and back); the marks and the mode kept over a reboot (the
+# sound not saved: INIT, 128, then the next favourite 3); SAVE + SEQ off again: one at a time
+wait 7600
+midi C0 02
+wait 100
+expect preset 2
+midi BE 34 41
+wait 30
+midi BE 34 41
+wait 100
+expect preset 3
+press SAVE
+press PLAY
+release PLAY
+release SAVE
+wait 100
+expect preset 3
+expect arp 0
+midi BE 34 41
+wait 30
+midi BE 34 41
+wait 100
+midi BE 34 41
+wait 30
+midi BE 34 41
+wait 100
+midi BE 34 41
+wait 30
+midi BE 34 41
+wait 100
+expect preset 6
+press SAVE
+press PLAY
+release PLAY
+release SAVE
+wait 100
+press SAVE
+press SEQ
+release SEQ
+release SAVE
+wait 100
+midi BE 34 41
+wait 30
+midi BE 34 41
+wait 100
+expect preset 3
+midi BE 34 41
+wait 30
+midi BE 34 41
+wait 100
+expect preset 6
+midi BE 34 3F
+wait 30
+midi BE 34 3F
+wait 100
+expect preset 3
+shot favs.png
+reboot
+wait 7600
+midi BE 34 41
+wait 30
+midi BE 34 41
+wait 100
+expect preset 3
+press SAVE
+press SEQ
+release SEQ
+release SAVE
+wait 100
+midi BE 34 41
+wait 30
+midi BE 34 41
+wait 100
+expect preset 4
